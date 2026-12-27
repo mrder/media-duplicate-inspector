@@ -1,0 +1,173 @@
+export interface User {
+  id: string;
+  username: string;
+  role: "admin" | "viewer";
+}
+
+export interface RootInfo {
+  id: string;
+  label: string;
+  container_path: string;
+  host_display_hint: string | null;
+  view_mode: string;
+  enabled: boolean;
+  exclude_globs: string[];
+  validation_status: "ok" | "unconfirmed_ro" | "error" | "unvalidated";
+  validation_message: string | null;
+  last_validated_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DirectoryEntry {
+  name: string;
+  is_dir: boolean;
+  is_symlink: boolean;
+}
+
+export interface JobRootInfo {
+  root_id: string;
+  label: string;
+  stage: string;
+  discovered_count: number;
+  processed_count: number;
+  error_count: number;
+  completeness: string;
+}
+
+export interface JobProgress {
+  discovered?: number;
+  processed?: number;
+  errors?: number;
+  current_root?: string | null;
+  bytes_processed?: number;
+}
+
+export interface Job {
+  id: string;
+  profile: string;
+  state: string;
+  stage: string;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  heartbeat_at: string | null;
+  progress: JobProgress;
+  message: string | null;
+  roots: JobRootInfo[];
+}
+
+export interface ScanErrorEntry {
+  id: string;
+  root_id: string | null;
+  relative_path: string | null;
+  stage: string;
+  code: string;
+  message: string;
+  created_at: string;
+}
+
+export interface FileEntry {
+  id: string;
+  root_id: string;
+  root_label: string;
+  relative_path: string;
+  size_bytes: number;
+  extension: string;
+  media_type: "video" | "image" | "audio" | "other";
+  state: "active" | "missing" | "error";
+  is_empty: boolean;
+  full_hash: string | null;
+  partial_hash: string | null;
+  has_hardlink_sibling: boolean;
+  first_seen_at: string;
+  last_seen_at: string;
+  last_indexed_at: string | null;
+}
+
+export interface PageMeta {
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface FilesPage {
+  items: FileEntry[];
+  page: PageMeta;
+}
+
+export interface Evidence {
+  type: string;
+  relation: string;
+  [key: string]: unknown;
+}
+
+export interface MatchEntry {
+  id: string;
+  left_file_id: string;
+  right_file_id: string;
+  method: string;
+  algorithm_version: string;
+  category: string;
+  evidence: Evidence[];
+  conflicts: Evidence[];
+  evaluated_at: string;
+  stale: boolean;
+}
+
+export interface GroupEntry {
+  id: string;
+  type: string;
+  stable_key: string;
+  representative_file_id: string | null;
+  member_count: number;
+  logical_total_bytes: number;
+  review_status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GroupsPage {
+  items: GroupEntry[];
+  page: PageMeta;
+}
+
+export interface ReviewInfo {
+  target_type: string;
+  target_id: string;
+  status: string;
+  note: string | null;
+  chosen_keep_file_ids: string[];
+  updated_at: string;
+}
+
+export interface GroupDetail extends GroupEntry {
+  members: { file: FileEntry; role: string }[];
+  matches: MatchEntry[];
+  review: ReviewInfo | null;
+}
+
+export interface ComparisonFile {
+  file: FileEntry;
+  is_reference: boolean;
+  evidence_vs_reference: Evidence[];
+}
+
+export interface ComparisonResult {
+  files: ComparisonFile[];
+  logical_total_bytes: number;
+  hypothetical_saving_bytes: number | null;
+  stale: boolean;
+}
+
+export interface DashboardInfo {
+  setup_complete: boolean;
+  indexed_files: number;
+  logical_bytes: number;
+  empty_files: number;
+  exact_duplicate_groups: number;
+  open_reviews: number;
+  last_completed_job_at: string | null;
+  active_job: Job | null;
+  root_status: RootInfo[];
+}

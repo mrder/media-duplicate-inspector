@@ -1,0 +1,167 @@
+"""Laufzeitkonfiguration.
+
+Phase A liest Grenzwerte optional aus einer YAML-Datei (siehe
+examples/config.example.yml) und alle sicherheitsrelevanten Pfade/Secrets aus
+Umgebungsvariablen. Scan-Wurzeln werden bewusst nicht aus der YAML-Datei
+automatisch übernommen, sondern ausschließlich über die Admin-API/DB
+verwaltet (siehe PROJEKTSTATUS.md, Abschnitt Abweichungen).
+"""
+
+from __future__ import annotations
+
+import os
+import secrets
+import stat
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+try:
+    import yaml
+except ImportError:  # pragma: no cover - PyYAML ist eine Pflichtabhängigkeit
+    yaml = None
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _env_int(name: str, default: int) -> int:
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    try:
+        return int(value)
+    except ValueError:
+        return default
+
+
+@dataclass
+class ScanLimits:
+    partial_hash_bytes: int = 65536
+    full_hash_algo: str = "sha256"
+    heavy_workers: int = 2
+    per_root_heavy_workers: int = 1
+    max_discover_batch: int = 500
+    default_exclude_globs: list[str] = field(
+        default_factory=lambda: [
+            "**/appdata/**",
+            "**/domains/**",
+            "**/system/**",
+            "**/.git/**",
+            "**/incomplete/**",
+            "**/.Trash*/**",
+            "**/lost+found/**",
+        ]
+    )
+
+
+@dataclass
+class ReportSettings:
+    csv_delimiter: str = ";"
+    decimal_units: bool = False
+    hide_gps_exif: bool = True
+
+
+@dataclass
+class Settings:
+    data_dir: Path
+    scan_base: Path
+    sqlite_path: Path
+    secrets_dir: Path
+    session_secret: str
+    cookie_secure: bool
+    bootstrap_token_path: Path
+    scan: ScanLimits
+    reports: ReportSettings
+    locale: str = "de-DE"
+    timezone: str = "Europe/Berlin"
+
+
+def _load_yaml_defaults(config_path: Path) -> dict[str, Any]:
+    if not config_path.exists() or yaml is None:
+        return {}
+    with config_path.open("r", encoding="utf-8") as fh:
+        data = yaml.safe_load(fh) or {}
+    if not isinstance(data, dict):
+        return {}
+    return data
+
+
+def ensure_secret_file(path: Path) -> str:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        return path.read_text(encoding="utf-8").strip()
+    value = secrets.token_urlsafe(48)
+    path.write_text(value, encoding="utf-8")
+    try:
+        os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+    except OSError:
+        pass  # Windows/Entwicklungsumgebung: Rechteänderung optional
+    return value
+
+
+_SETTINGS: Settings | None = None
+
+
+def get_settings() -> Settings:
+    global _SETTINGS
+    if _SETTINGS is not None:
+        return _SETTINGS
+
+    data_dir = Path(os.environ.get("MDI_DATA_DIR", "/config")).resolve()
+    scan_base = Path(os.environ.get("MDI_SCAN_BASE", "/scan")).resolve()
+    data_dir.mkdir(parents=True, exist_ok=True)
+    secrets_dir = data_dir / "secrets"
+
+    config_path = Path(os.environ.get("MDI_CONFIG_PATH", str(data_dir / "config.yml")))
+    yaml_defaults = _load_yaml_defaults(config_path)
+
+    scan_cfg = yaml_defaults.get("scan", {}) if isinstance(yaml_defaults.get("scan"), dict) else {}
+    reports_cfg = (
+        yaml_defaults.get("reports", {}) if isinstance(yaml_defaults.get("reports"), dict) else {}
+    )
+
+    session_secret = os.environ.get("MDI_SESSION_SECRET") or ensure_secret_file(
+        secrets_dir / "session_secret"
+    )
+
+    settings = Settings(
+        data_dir=data_dir,
+        scan_base=scan_base,
+        sqlite_path=Path(os.environ.get("MDI_SQLITE_PATH", str(data_dir / "mdi.sqlite3"))),
+        secrets_dir=secrets_dir,
+        session_secret=session_secret,
+        cookie_secure=_env_bool("MDI_COOKIE_SECURE", True),
+        bootstrap_token_path=secrets_dir / "bootstrap_token",
+        scan=ScanLimits(
+            partial_hash_bytes=int(scan_cfg.get("partial_hash_bytes", 65536)),
+            full_hash_algo=str(scan_cfg.get("full_hash", "sha256")),
+            heavy_workers=_env_int("MDI_HEAVY_WORKERS", int(scan_cfg.get("heavy_workers", 2))),
+            per_root_heavy_workers=int(scan_cfg.get("per_root_heavy_workers", 1)),
+            default_exclude_globs=list(
+                scan_cfg.get(
+                    "exclude_globs",
+                    ScanLimits().default_exclude_globs,
+                )
+            ),
+        ),
+        reports=ReportSettings(
+            csv_delimiter=str(reports_cfg.get("csv_delimiter", ";")),
+            decimal_units=bool(reports_cfg.get("decimal_units", False)),
+            hide_gps_exif=bool(reports_cfg.get("hide_gps_exif", True)),
+        ),
+        locale=str(yaml_defaults.get("locale", "de-DE")),
+        timezone=str(yaml_defaults.get("timezone", "Europe/Berlin")),
+    )
+    _SETTINGS = settings
+    return settings
+
+
+def reset_settings_cache() -> None:
+    """Nur für Tests: erzwingt ein Neuladen der Einstellungen."""
+    global _SETTINGS
+    _SETTINGS = None

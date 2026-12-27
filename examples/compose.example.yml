@@ -1,0 +1,40 @@
+# NICHT direkt startfähig: Vorlage für die fertig implementierte App.
+# Erst Dockerfile/app bauen, Benutzerrechte/Appdata und real existierende Hostpfade prüfen.
+# Alle Quellpfade ausdrücklich read-only. Keine globalen /mnt-, /dev- oder Docker-Socket-Mounts.
+services:
+  mdi:
+    image: media-duplicate-inspector:local
+    container_name: media-duplicate-inspector
+    user: "${MDI_UID:-1000}:${MDI_GID:-100}"
+    ports:
+      - "${MDI_HOST_PORT:-8788}:8080"
+    environment:
+      TZ: Europe/Berlin
+      MDI_CONFIG_PATH: /config/config.yml
+    volumes:
+      - type: bind
+        source: /mnt/user/appdata/media-duplicate-inspector
+        target: /config
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /mnt/user/DEINE_FILMFREIGABE
+        target: /scan/filme
+        read_only: true
+        bind:
+          create_host_path: false
+      # Weitere verifizierte Pfade erst bei Bedarf ergänzen (immer read_only: true).
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 2g
+    cpus: 2.0
+    restart: unless-stopped
+    # Healthcheck erst nach Implementierung des tatsächlichen Endpunkts hinzufügen.
+    # App-Setup-Token/Secrets in /config/secrets mit restriktiven Rechten anlegen.
+    # Nicht direkt ins Internet freigeben; Auth/TLS und LAN-Firewall konfigurieren.

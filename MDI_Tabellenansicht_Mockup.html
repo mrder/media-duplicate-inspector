@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Media Duplicate Inspector – Tabellenansicht (Entwurf)</title>
+<style>
+:root{color-scheme:dark;--bg:#0e151d;--surface:#141f2a;--panel:#192735;--border:#2a3d4c;--fg:#e8f0f7;--muted:#a3b4c4;--accent:#50c4ce;--soft:#16383f;--yellow:#f6cb80;--green:#73d6aa;--shadow:0 12px 30px #0003}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}button,input,select{font:inherit;color:inherit}button,select,input{border:1px solid var(--border);border-radius:8px;background:#101b25}button{padding:9px 13px;cursor:pointer}button:hover{border-color:var(--accent)}button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}input[type=checkbox]{accent-color:var(--accent);width:16px;height:16px;cursor:pointer}button[disabled]{opacity:.45;cursor:not-allowed}.primary{background:var(--accent);color:#082024;font-weight:700;border-color:transparent}.container{max-width:1510px;margin:0 auto;padding:24px 32px 48px}.top{display:flex;align-items:center;justify-content:space-between;gap:14px;border-bottom:1px solid var(--border);padding:17px 32px;background:#111b24}.brand{display:flex;align-items:center;gap:12px;font-weight:750;font-size:17px}.logo{width:36px;height:36px;border-radius:10px;background:var(--soft);border:1px solid #29616a;display:grid;place-items:center;color:var(--accent);font-weight:850;font-size:15px}.demo{font-size:12px;color:var(--yellow);border:1px solid #725832;border-radius:6px;padding:4px 8px;white-space:nowrap}h1{font-size:29px;letter-spacing:-.7px;margin:0 0 3px}h2{font-size:19px;margin:0;letter-spacing:-.2px}p{margin:4px 0}.muted{color:var(--muted);font-size:12px}.lead{color:var(--muted);margin:0;font-size:14px}.page-head{display:flex;justify-content:space-between;align-items:flex-end;gap:10px;margin-bottom:20px}.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:18px}.metric{border:1px solid var(--border);border-radius:10px;background:var(--surface);padding:13px 15px}.metric small{color:var(--muted);display:block}.metric strong{font-size:23px;font-weight:650;letter-spacing:-.6px;font-variant-numeric:tabular-nums}.panel{background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow);overflow:hidden;margin-bottom:20px}.toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:end;padding:15px 16px}.control{display:flex;flex-direction:column;gap:4px;min-width:105px}.control label{font-size:11px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted);font-weight:700}.control input,.control select{height:39px;padding:0 10px;width:100%;min-width:0}.search{flex:1;min-width:195px}.actions{display:flex;gap:7px;align-items:end;flex-wrap:wrap}.subbar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 16px;border-top:1px solid var(--border);color:var(--muted);font-size:12px;flex-wrap:wrap}.badge{display:inline-flex;align-items:center;border-radius:5px;font-weight:650;font-size:11px;padding:3px 7px;background:#173c36;color:var(--green);white-space:nowrap}.badge.warn{color:var(--yellow);background:#493b25}.pill{padding:3px 6px;border:1px solid #3b4c5d;border-radius:5px;font-size:11px;display:inline-block;color:var(--muted);white-space:nowrap}.tablewrap{overflow:auto;max-height:520px;overscroll-behavior-x:contain}.tablewrap table{width:100%;min-width:960px;border-collapse:separate;border-spacing:0;font-size:13px}.tablewrap th{background:#1b2b39;position:sticky;top:0;z-index:2;padding:10px;text-align:left;color:#b9c9d8;font-weight:650;font-size:12px;white-space:nowrap;border-bottom:1px solid var(--border)}.tablewrap td{padding:10px;border-bottom:1px solid #293847;vertical-align:middle}.tablewrap .group td{background:#1b2936;padding:8px 11px}.tablewrap .file:hover td{background:#1b2d3b}.tablewrap .file.selected td{background:#18333f}.tablewrap .selcell{width:44px;text-align:center;position:sticky;left:0;z-index:1;background:var(--surface)}.tablewrap th.selcell{z-index:3;background:#1b2b39}.tablewrap .namecell{max-width:280px;min-width:205px;font-weight:600;overflow-wrap:anywhere}.tablewrap .group-info{display:flex;align-items:center;flex-wrap:wrap;gap:10px}.groupbtn{display:flex;gap:8px;align-items:center;background:transparent;border:none;padding:2px 0;text-align:left;font-weight:700}.groupbtn:hover{color:var(--accent)}.num{white-space:nowrap;font-variant-numeric:tabular-nums;text-align:right}.path{max-width:260px;min-width:165px;overflow-wrap:anywhere;font-size:12px;color:var(--muted)}.copy{padding:0 5px;border:0;background:transparent;color:var(--accent);font-size:11px;text-align:left}.sort{border:none;background:none;padding:0;font-size:inherit;color:inherit;font-weight:inherit}.sort::after{content:" ↕";color:var(--muted)}.sort[aria-sort=ascending]::after{content:" ↑";color:var(--accent)}.sort[aria-sort=descending]::after{content:" ↓";color:var(--accent)}.details{position:relative}.details summary{list-style:none;padding:9px 13px;border:1px solid var(--border);border-radius:8px;background:#101b25;cursor:pointer;white-space:nowrap}.pop{position:absolute;top:44px;right:0;width:235px;max-height:310px;overflow:auto;z-index:5;background:#1a2936;border:1px solid var(--border);border-radius:10px;padding:12px;box-shadow:var(--shadow)}.pop label{display:flex;gap:8px;align-items:center;padding:3px}.pop button{width:100%;margin-top:8px}.compare-head{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:15px 16px;flex-wrap:wrap}.compare-head div:last-child{display:flex;gap:14px;align-items:center;flex-wrap:wrap}.comparewrap{overflow:auto}.compare{border-collapse:separate;border-spacing:0;width:100%;min-width:660px;table-layout:fixed}.compare th,.compare td{border-bottom:1px solid var(--border);border-right:1px solid var(--border);padding:10px 12px;text-align:left;overflow-wrap:anywhere;vertical-align:top}.compare th{background:#1b2b39}.compare th:first-child,.compare td:first-child{width:172px;position:sticky;left:0;background:#1a2835;z-index:1;color:#c1d0dd;font-size:12px}.compare .diff td:not(:first-child){background:#20363f}.compare .diff td:first-child{border-left:3px solid var(--accent);padding-left:9px}.compare .unknown{color:var(--yellow)}.empty{text-align:center;padding:28px;color:var(--muted)}.foot{padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.status{color:var(--accent);font-size:12px}.ghost{color:var(--muted)}.sr{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.compare label{display:flex;align-items:center;gap:6px;font-weight:400;font-size:12px;margin-top:8px}.tiny{font-size:11px;color:var(--muted)}
+@media(max-width:750px){.top{padding:12px 16px}.brand{font-size:14px}.logo{width:29px;height:29px}.container{padding:17px 12px 30px}.page-head{align-items:flex-start;flex-direction:column}.metrics{gap:7px}.metric{padding:10px}.metric strong{font-size:18px}.toolbar{padding:12px}.control{min-width:115px;flex:1}.search{flex-basis:100%}.actions{width:100%}.pop{right:auto;left:0}.tablewrap{max-height:420px}.compare th:first-child,.compare td:first-child{width:125px}.compare th,.compare td{padding:8px}.demo{font-size:10px}.lead{font-size:13px}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><div class="logo" aria-hidden="true">MDI</div>Media Duplicate Inspector</div>
+  <div class="demo">UI-Entwurf · Beispieldaten</div>
+</header>
+<main class="container">
+  <div class="page-head"><div><h1>Duplikate &amp; Varianten</h1><p class="lead">Treffer vergleichen, Unterschiede erkennen und Versionen bewerten.</p></div><div class="muted">Nur Analyse · Keine Dateiaktionen</div></div>
+  <div class="metrics" aria-label="Gefilterte Ergebnisse"><div class="metric"><small>Treffergruppen</small><strong id="groupCount">–</strong></div><div class="metric"><small>Dateien</small><strong id="fileCount">–</strong></div><div class="metric"><small>Logische Gesamtgröße</small><strong id="sizeCount">–</strong></div></div>
+  <section class="panel" aria-labelledby="resultsHeading">
+    <h2 class="sr" id="resultsHeading">Trefferliste</h2>
+    <div class="toolbar">
+      <div class="control search"><label for="search">Suche</label><input id="search" type="search" placeholder="Dateiname, Pfad, Titel, ID …"></div>
+      <div class="control"><label for="type">Medienart</label><select id="type"><option value="">Alle Medien</option><option>Film</option><option>Bild</option><option>Musik</option></select></div>
+      <div class="control"><label for="root">Speicherort</label><select id="root"><option value="">Alle Orte</option><option>Filme</option><option>Downloads</option><option>Archiv</option><option>Fotos</option><option>Musik</option></select></div>
+      <div class="control"><label for="evidence">Trefferart</label><select id="evidence"><option value="">Alle Treffer</option><option value="work">Gleiches Werk</option><option value="similar">Ähnlicher Inhalt</option><option value="hash">Vollhash gleich</option></select></div>
+      <div class="control"><label for="preset">Spaltenprofil</label><select id="preset"><option value="standard">Standard</option><option value="technical">Technisch</option><option value="metadata">Metadaten</option><option value="storage">Speicher</option><option value="all">Alle Spalten</option><option value="custom">Benutzerdefiniert</option></select></div>
+      <div class="actions">
+        <details class="details" id="columnPanel"><summary>Spalten ▾</summary><div class="pop" id="columnOptions"></div></details>
+        <button id="reset" class="ghost">Filter zurücksetzen</button>
+      </div>
+    </div>
+    <div class="subbar">
+      <span id="counts">–</span>
+      <div class="actions"><button id="clear" class="ghost">Auswahl aufheben</button><button id="compareBtn" class="primary">Vergleichen</button></div>
+    </div>
+    <div class="tablewrap" tabindex="0" aria-label="Ergebnistabelle, horizontal scrollbar">
+      <table><thead id="tableHead"></thead><tbody id="tableBody"></tbody></table>
+    </div>
+    <div class="foot"><span class="muted">Ein Klick auf eine Spaltenüberschrift sortiert die Dateien innerhalb ihrer Gruppe.</span><span class="status" id="message" role="status" aria-live="polite"></span></div>
+  </section>
+  <section class="panel" id="comparePanel" aria-labelledby="compareHeading">
+    <div class="compare-head"><div><h2 id="compareHeading">Dateivergleich</h2><p class="muted" id="compareInfo">Merkmale ausgewählter Dateien nebeneinander</p></div><div><label><input id="diffOnly" type="checkbox"> Nur Unterschiede</label><label>Referenz <select id="reference" aria-label="Referenzdatei" style="max-width:190px;padding:6px"></select></label></div></div>
+    <div class="comparewrap" tabindex="0" aria-label="Vergleichsmatrix, horizontal scrollbar" id="matrix"></div>
+    <div class="foot"><span class="muted">Hervorgehoben = abweichend, nicht automatisch schlechter. Behaltensauswahl ist hypothetisch.</span><strong id="potential"></strong></div>
+  </section>
+</main>
+<script>
+"use strict";
+const GiB=1024**3, MiB=1024**2;
+const groups=[
+ {id:"g1",title:"Interstellar (2014)",class:"work",label:"Gleiches Werk",detail:"Übereinstimmende Beispiel-Film-ID · unterschiedliche Encodes",ids:["a","b","c"]},
+ {id:"g2",title:"Sonnenuntergang am See",class:"similar",label:"Ähnlicher Bildinhalt",detail:"Beispiel-pHash · verschiedene Auflösungen",ids:["d","e"]},
+ {id:"g3",title:"Demo-Aufnahme – Titel 01",class:"similar",label:"Ähnliche Aufnahme",detail:"Beispiel-Audiofingerprint · unterschiedliche Codecs",ids:["f","g"]},
+ {id:"g4",title:"Beispiel-Handbuch",class:"hash",label:"Vollhash gleich",detail:"Gleiche Beispiel-Prüfsumme · kein tatsächlicher Scan",ids:["h","i"]}
+];
+const files=[
+ {id:"a",name:"Interstellar (2014) German DL 1080p.mkv",root:"Filme",path:"/mnt/user/Filme/Interstellar (2014)/",type:"Film",quality:"1080p · H.264",size:8.4*GiB,meta:"Film-ID DEMO-F001",source:"Jellyfin (Demo)",score:96,codec:"H.264",resolution:"1920 × 1080",duration:"2:49:03",bitrate:"7,1 Mbit/s",language:"Deutsch, Englisch",edition:"Kinofassung",hdr:"SDR",date:"2026-09-11",review:"Offen"},
+ {id:"b",name:"Interstellar.2014.German.2160p.HEVC.mkv",root:"Downloads",path:"/mnt/user/Cache-SSD/Downloads/complete/",type:"Film",quality:"2160p · HEVC · HDR",size:21.6*GiB,meta:"Film-ID DEMO-F001",source:"Jellyfin (Demo)",score:96,codec:"HEVC",resolution:"3840 × 2160",duration:"2:49:03",bitrate:"18,3 Mbit/s",language:"Deutsch, Englisch",edition:"Kinofassung",hdr:"HDR10",date:"2026-12-26",review:"Offen"},
+ {id:"c",name:"Interstellar 2014 720p.mp4",root:"Archiv",path:"/mnt/user/Archiv/Filme/Interstellar/",type:"Film",quality:"720p · H.264",size:3.1*GiB,meta:"Film-ID DEMO-F001",source:"NFO (Demo)",score:89,codec:"H.264",resolution:"1280 × 720",duration:"2:49:03",bitrate:"2,6 Mbit/s",language:"Deutsch",edition:"Kinofassung",hdr:"SDR",date:"2024-09-15",review:"Offen"},
+ {id:"d",name:"See_Abend_Original.jpg",root:"Fotos",path:"/mnt/user/Fotos/2025/Urlaub/",type:"Bild",quality:"24 MP · JPEG",size:9.2*MiB,meta:"Aufnahme: 06.08.2025",source:"EXIF (Demo)",score:92,codec:"JPEG",resolution:"6000 × 4000",duration:null,bitrate:null,language:null,edition:null,hdr:null,date:"2025-08-06",review:"Offen"},
+ {id:"e",name:"See_Abend_WA.jpg",root:"Archiv",path:"/mnt/user/Archiv/Fotos/",type:"Bild",quality:"1,8 MP · JPEG",size:0.6*MiB,meta:"EXIF fehlt",source:"Bildhash (Demo)",score:92,codec:"JPEG",resolution:"1650 × 1100",duration:null,bitrate:null,language:null,edition:null,hdr:null,date:"2025-08-07",review:"Offen"},
+ {id:"f",name:"01 - Demo-Aufnahme.flac",root:"Musik",path:"/mnt/user/Musik/Demo-Album/",type:"Musik",quality:"FLAC · 44,1 kHz",size:31.2*MiB,meta:"Recording DEMO-A001",source:"Tags (Demo)",score:94,codec:"FLAC",resolution:null,duration:"3:42",bitrate:"1.150 kbit/s",language:null,edition:"Album",hdr:null,date:"2025-05-17",review:"Offen"},
+ {id:"g",name:"Demo_Aufnahme_320.mp3",root:"Archiv",path:"/mnt/user/Archiv/Musik/",type:"Musik",quality:"MP3 · 320 kbit/s",size:8.5*MiB,meta:"Recording DEMO-A001",source:"Fingerprint (Demo)",score:94,codec:"MP3",resolution:null,duration:"3:42",bitrate:"320 kbit/s",language:null,edition:"Album",hdr:null,date:"2024-10-12",review:"Offen"},
+ {id:"h",name:"Beispiel-Handbuch.pdf",root:"Archiv",path:"/mnt/user/Archiv/Dokumente/",type:"Datei",quality:null,size:2.1*MiB,meta:null,source:"Vollhash (Demo)",score:null,codec:null,resolution:null,duration:null,bitrate:null,language:null,edition:null,hdr:null,date:"2024-02-01",review:"Offen"},
+ {id:"i",name:"Handbuch_Kopie.pdf",root:"Downloads",path:"/mnt/user/Cache-SSD/Downloads/",type:"Datei",quality:null,size:2.1*MiB,meta:null,source:"Vollhash (Demo)",score:null,codec:null,resolution:null,duration:null,bitrate:null,language:null,edition:null,hdr:null,date:"2026-12-27",review:"Offen"}
+];
+files.forEach(f=>{f.group=groups.find(g=>g.ids.includes(f.id)); f.bytes=Math.round(f.size)});
+const byId=id=>files.find(f=>f.id===id);
+const columns=[
+ ["name","Dateiname"],["path","Speicherort"],["type","Medienart"],["quality","Qualität"],["size","Größe"],["meta","Metadaten"],["source","Quelle"],["score","Namensscore"],["codec","Codec / Format"],["resolution","Auflösung"],["duration","Dauer"],["bitrate","Bitrate"],["language","Tonsprachen"],["edition","Fassung"],["hdr","HDR / SDR"],["date","Geändert"],["review","Status"]
+];
+const presets={standard:["name","path","quality","size","meta","score"],technical:["name","quality","size","codec","resolution","duration","bitrate","language","hdr"],metadata:["name","path","type","meta","source","edition","score"],storage:["name","path","size","date","review"],all:columns.map(c=>c[0])};
+let visible=new Set(presets.standard),selected=new Set(["a","b"]),active=["a","b"],keep=new Set(["b"]),collapsed=new Set(["g2","g3","g4"]),sortKey="name",sortDir=1,ref="a";
+const $=id=>document.getElementById(id);
+const esc=v=>String(v??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+const fmt=n=>n>=GiB?(n/GiB).toLocaleString("de-DE",{maximumFractionDigits:2})+" GiB":(n/MiB).toLocaleString("de-DE",{maximumFractionDigits:2})+" MiB";
+function val(f,k){if(k==="size")return fmt(f.bytes);if(k==="score")return f.score==null?"—":f.score+"/100";return f[k]??"—";}
+const info=(s)=>{$("message").textContent=s};
+function filtered(){const q=$("search").value.toLocaleLowerCase("de-DE").trim();return files.filter(f=>(!q||[f.name,f.path,f.meta,f.root,f.group.title].join(" ").toLocaleLowerCase("de-DE").includes(q))&&(!$("type").value||$("type").value===f.type)&&(!$("root").value||$("root").value===f.root)&&(!$("evidence").value||$("evidence").value===f.group.class))}
+function ordered(arr){return [...arr].sort((a,b)=>{if(sortKey==="score"&&(a.score==null||b.score==null))return a.score==null?(b.score==null?0:1):-1;const av=sortKey==="size"?a.bytes:a[sortKey],bv=sortKey==="size"?b.bytes:b[sortKey];if(av==null||bv==null)return av==null?(bv==null?0:1):-1;let r=typeof av==="number"?av-bv:String(av).localeCompare(String(bv),"de",{numeric:true});return r*sortDir||a.id.localeCompare(b.id)})}
+function renderTable(){
+ const ff=filtered(),gg=groups.filter(g=>ff.some(f=>f.group.id===g.id)),cc=columns.filter(c=>visible.has(c[0]));
+ $("groupCount").textContent=gg.length;$("fileCount").textContent=ff.length;$("sizeCount").textContent=fmt(ff.reduce((s,f)=>s+f.bytes,0));
+ $("counts").textContent=ff.length+" von "+files.length+" Dateien · "+selected.size+" ausgewählt";
+ $("compareBtn").textContent="Vergleichen ("+selected.size+")";$("compareBtn").disabled=selected.size<2;
+ $("clear").disabled=!selected.size;
+ $("tableHead").innerHTML='<tr><th class="selcell" scope="col">Auswahl</th>'+cc.map(([k,label])=>'<th scope="col"'+(k==="size"?' class="num"':"")+'><button class="sort" data-sort="'+k+'" '+(sortKey===k?'aria-sort="'+(sortDir===1?"ascending":"descending")+'"':"")+'>'+esc(label)+'</button></th>').join("")+'</tr>';
+ $("tableBody").innerHTML=gg.length?gg.map(g=>{
+   const rows=ordered(ff.filter(f=>f.group.id===g.id)),isCollapsed=collapsed.has(g.id);
+   return '<tr class="group"><td colspan="'+(cc.length+1)+'"><div class="group-info"><button class="groupbtn" data-group="'+g.id+'" aria-expanded="'+!isCollapsed+'">'+(isCollapsed?"▸":"▾")+' '+esc(g.title)+'</button><span class="badge '+(g.class==="similar"?"warn":"")+'">'+g.label+'</span><span class="muted">'+rows.length+' von '+g.ids.length+' Dateien · '+fmt(rows.reduce((s,f)=>s+f.bytes,0))+'</span></div></td></tr>'+
+   (isCollapsed?"":rows.map(f=>'<tr class="file '+(selected.has(f.id)?"selected":"")+'"><td class="selcell"><input type="checkbox" data-file="'+f.id+'" aria-label="Auswählen: '+esc(f.name)+'" '+(selected.has(f.id)?"checked":"")+'></td>'+cc.map(([k])=>{if(k==="path"){return '<td class="path" title="'+esc(f.path+f.name)+'">'+esc(f.path)+'<br><button class="copy" data-copy="'+f.id+'">Pfad kopieren</button></td>'}return '<td class="'+(k==="name"?"namecell":k==="size"?"num":"")+'">'+esc(val(f,k))+'</td>'}).join("")+'</tr>').join(""));
+ }).join(""):'<tr><td class="empty" colspan="'+(cc.length+1)+'">Keine Dateien entsprechen diesen Filtern.</td></tr>';
+}
+function renderCols(){$("columnOptions").innerHTML=columns.map(([k,l])=>'<label><input type="checkbox" data-col="'+k+'" '+(visible.has(k)?"checked":"")+' '+(k==="name"?"disabled":"")+'>'+esc(l)+'</label>').join("")+'<button id="colsReset">Standardspalten</button>'}
+function renderMatrix(){
+ const af=active.map(byId).filter(Boolean);
+ if(af.length<2){$("matrix").innerHTML='<p class="empty">Wähle mindestens zwei Dateien aus der Trefferliste.</p>';$("compareInfo").textContent="Keine aktive Vergleichsauswahl";$("reference").innerHTML="";$("reference").disabled=true;$("potential").textContent="";return}
+ if(!af.some(f=>f.id===ref))ref=af[0].id;
+ $("reference").disabled=false;$("reference").innerHTML=af.map((f,i)=>'<option value="'+f.id+'" '+(f.id===ref?"selected":"")+'>'+esc("Datei "+(i+1)+" · "+f.root)+'</option>').join("");
+ $("compareInfo").textContent=af.length+" Dateien · "+(af.every(f=>f.group===af[0].group)?af[0].group.label:"Gruppenübergreifender Vergleich");
+ const keys=["name","path","size","quality","meta","source","score","codec","resolution","duration","bitrate","language","edition","hdr","date"];
+ const r=byId(ref);let rows=keys.map(k=>{const values=af.map(f=>val(f,k)),diff=af.some(f=>(k==="size"?f.bytes:f[k])!==(k==="size"?r.bytes:r[k])),unknown=af.some(f=>f[k]==null),applicable=af.some(f=>f[k]!=null);if(!applicable)return "";if($("diffOnly").checked&&!diff&&!unknown)return "";return '<tr class="'+(diff?"diff":"")+'"><td>'+esc(columns.find(c=>c[0]===k)?.[1]??k)+(diff?'<div class="tiny">Abweichend</div>':"")+'</td>'+values.map(v=>'<td class="'+(v==="—"?"unknown":"")+'">'+esc(v==="—"?"Unbekannt":v)+'</td>').join("")+'</tr>'}).join("");
+ const head='<tr><th scope="col">Eigenschaft</th>'+af.map((f,i)=>'<th scope="col">Datei '+(i+1)+' · '+esc(f.root)+(f.id===ref?' <span class="pill">Referenz</span>':"")+'<div class="tiny">'+esc(f.quality??f.type)+'</div><label><input type="checkbox" data-keep="'+f.id+'" '+(keep.has(f.id)?"checked":"")+'> Bevorzugt behalten</label></th>').join("")+'</tr>';
+ $("matrix").innerHTML='<table class="compare" style="min-width:'+Math.max(660,172+af.length*230)+'px"><thead>'+head+'</thead><tbody>'+rows+'</tbody></table>';
+ const sameGroup=af.every(f=>f.group.id===af[0].group.id);
+ $("potential").textContent=!sameGroup?"Potenzial: bei gemischten Gruppen nicht berechnet":keep.size?"Logisches Potenzial: "+fmt(af.filter(f=>!keep.has(f.id)).reduce((s,f)=>s+f.bytes,0)):"Potenzial: zuerst Behaltensauswahl treffen";
+}
+function redraw(){renderTable();renderCols();renderMatrix()}
+$("type").add(new Option("Datei","Datei"));
+["search","type","root","evidence"].forEach(id=>$(id).addEventListener(id==="search"?"input":"change",()=>{if($("search").value||$("type").value||$("root").value||$("evidence").value)filtered().forEach(f=>collapsed.delete(f.group.id));renderTable()}));
+$("preset").addEventListener("change",()=>{if(presets[$("preset").value])visible=new Set(presets[$("preset").value]);renderCols();renderTable()});
+$("reset").onclick=()=>{["search","type","root","evidence"].forEach(id=>$(id).value="");renderTable();info("Filter zurückgesetzt")};
+$("clear").onclick=()=>{selected.clear();renderTable();info("Auswahl aufgehoben")};
+$("compareBtn").onclick=()=>{if(selected.size<2)return;active=[...selected];keep=new Set([active[0]]);ref=active[0];renderMatrix();$("comparePanel").scrollIntoView({behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth",block:"start"});info("Vergleich aktualisiert")};
+$("tableHead").addEventListener("click",e=>{const b=e.target.closest("[data-sort]");if(!b)return;const k=b.dataset.sort;if(sortKey===k)sortDir*=-1;else{sortKey=k;sortDir=1}renderTable()});
+$("tableBody").addEventListener("click",async e=>{const gb=e.target.closest("[data-group]");if(gb){const id=gb.dataset.group;collapsed.has(id)?collapsed.delete(id):collapsed.add(id);renderTable();document.querySelector('[data-group="'+id+'"]')?.focus();return}const cb=e.target.closest("[data-copy]");if(cb){const f=byId(cb.dataset.copy);try{await navigator.clipboard.writeText(f.path+f.name);info("Pfad kopiert")}catch{info(f.path+f.name)}}});
+$("tableBody").addEventListener("change",e=>{const id=e.target.dataset.file;if(!id)return;if(e.target.checked&&selected.size>=6){e.target.checked=false;info("Maximal sechs Dateien für einen Vergleich auswählen.");return}e.target.checked?selected.add(id):selected.delete(id);renderTable();document.querySelector('[data-file="'+id+'"]')?.focus()});
+$("columnOptions").addEventListener("change",e=>{const k=e.target.dataset.col;if(!k||k==="name")return;e.target.checked?visible.add(k):visible.delete(k);$("preset").value="custom";renderTable()});
+$("columnOptions").addEventListener("click",e=>{if(e.target.id!=="colsReset")return;visible=new Set(presets.standard);$("preset").value="standard";renderCols();renderTable()});
+$("diffOnly").onchange=renderMatrix;$("reference").onchange=()=>{ref=$("reference").value;renderMatrix()};
+$("matrix").addEventListener("change",e=>{const id=e.target.dataset.keep;if(!id)return;e.target.checked?keep.add(id):keep.delete(id);renderMatrix();document.querySelector('[data-keep="'+id+'"]')?.focus()});
+redraw();
+</script>
+</body>
+</html>

@@ -1,0 +1,546 @@
+"""Job-Worker: Inventar (Discover), exakte Duplikate (Hash), Gruppierung.
+
+Phase A: genau ein Worker-Prozess/-Thread gleichzeitig (siehe docs/03), Roots
+werden pro Job sequentiell abgearbeitet (erfüllt automatisch das Limit von
+max. 1 schwerem Lesejob pro Root). Alle Stufen sind idempotent: ein erneuter
+Lauf über unveränderte Dateien verändert nichts außer Zeitstempeln. Pause und
+Abbruch sind kooperativ und werden alle paar Dateien bzw. mindestens jede
+Sekunde geprüft.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from app.config import get_settings
+from app.db import get_sessionmaker
+from app.hashing import HashError, compute_full_hash, compute_partial_hash, stat_signature
+from app.media_type import classify
+from app.models import File, Group, GroupMember, Job, JobRoot, MatchRecord, Root, ScanError
+
+logger = logging.getLogger("mdi.scanner")
+
+CHECK_INTERVAL_FILES = 25
+CHECK_INTERVAL_SECONDS = 1.0
+
+
+_SQLITE_INT_MIN = -(2**63)
+_SQLITE_INT_MAX = 2**63 - 1
+
+
+def _safe_bigint(value: int | None) -> int | None:
+    """SQLite-INTEGER ist 64-bit signed; manche Plattformen (z. B. Windows-Dateiindizes)
+    liefern größere vorzeichenlose Werte für inode/dev. Außerhalb des Bereichs wird der
+    Wert als nicht verlässlich verworfen (None), statt den Insert fehlschlagen zu lassen."""
+    if value is None:
+        return None
+    if value < _SQLITE_INT_MIN or value > _SQLITE_INT_MAX:
+        return None
+    return value
+
+
+class JobStopped(Exception):
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+@dataclass
+class ProgressState:
+    discovered: int = 0
+    processed: int = 0
+    errors: int = 0
+    current_root: str | None = None
+    bytes_processed: int = 0
+    extra: dict = field(default_factory=dict)
+
+    def as_dict(self) -> dict:
+        return {
+            "discovered": self.discovered,
+            "processed": self.processed,
+            "errors": self.errors,
+            "current_root": self.current_root,
+            "bytes_processed": self.bytes_processed,
+            **self.extra,
+        }
+
+
+class CooperativeChecker:
+    """Prüft Pause/Abbruch höchstens alle CHECK_INTERVAL_FILES Dateien oder 1s."""
+
+    def __init__(self, session_local, job_id: str):
+        self._session_local = session_local
+        self._job_id = job_id
+        self._counter = 0
+        self._last_check = 0.0
+
+    def tick(self) -> None:
+        self._counter += 1
+        now = time.monotonic()
+        if self._counter < CHECK_INTERVAL_FILES and (now - self._last_check) < CHECK_INTERVAL_SECONDS:
+            return
+        self._counter = 0
+        self._last_check = now
+        with self._session_local() as db:
+            job = db.get(Job, self._job_id)
+            if job is None:
+                raise JobStopped("job_missing")
+            if job.cancel_requested:
+                raise JobStopped("canceled")
+            if job.pause_requested:
+                raise JobStopped("paused")
+            job.heartbeat_at = datetime.now(timezone.utc)
+            db.commit()
+
+    def heartbeat_only(self) -> None:
+        with self._session_local() as db:
+            job = db.get(Job, self._job_id)
+            if job:
+                job.heartbeat_at = datetime.now(timezone.utc)
+                db.commit()
+
+
+def _save_progress(session_local, job_id: str, progress: ProgressState, stage: str | None = None) -> None:
+    with session_local() as db:
+        job = db.get(Job, job_id)
+        if job is None:
+            return
+        job.progress_json = json.dumps(progress.as_dict())
+        if stage:
+            job.stage = stage
+        job.heartbeat_at = datetime.now(timezone.utc)
+        db.commit()
+
+
+def _log_error(db: Session, job_id: str, root_id: str | None, relative_path: str | None,
+                stage: str, code: str, message: str) -> None:
+    db.add(
+        ScanError(
+            job_id=job_id,
+            root_id=root_id,
+            relative_path=relative_path,
+            stage=stage,
+            code=code,
+            message=message[:2000],
+        )
+    )
+
+
+def _discover_root(session_local, job_id: str, root: Root, checker: CooperativeChecker,
+                    progress: ProgressState) -> str:
+    """Läuft über eine Root und aktualisiert files. Rückgabe: completeness-Status."""
+    from app.path_safety import PathSafetyError, safe_walk, validate_root_is_usable
+
+    try:
+        resolved, status, _msg = validate_root_is_usable(root.container_path)
+        if status == "error":
+            with session_local() as db:
+                _log_error(db, job_id, root.id, None, "discover", "root_unavailable", _msg)
+                db.commit()
+            return "partial"
+    except PathSafetyError as exc:
+        with session_local() as db:
+            _log_error(db, job_id, root.id, None, "discover", "root_invalid", str(exc))
+            db.commit()
+        return "partial"
+
+    seen_relative_paths: set[str] = set()
+    try:
+        for dir_path, files in safe_walk(resolved):
+            for name, st in files:
+                checker.tick()
+                try:
+                    rel_path = str((dir_path / name).relative_to(resolved))
+                except ValueError:
+                    continue
+                seen_relative_paths.add(rel_path)
+                sig = stat_signature(st.st_size, st.st_mtime_ns)
+                extension = Path(name).suffix.lstrip(".").lower()
+                with session_local() as db:
+                    existing = (
+                        db.query(File)
+                        .filter(File.root_id == root.id, File.relative_path == rel_path)
+                        .first()
+                    )
+                    now = datetime.now(timezone.utc)
+                    if existing is None:
+                        db.add(
+                            File(
+                                root_id=root.id,
+                                relative_path=rel_path,
+                                size_bytes=st.st_size,
+                                mtime_ns=_safe_bigint(st.st_mtime_ns),
+                                ctime_ns=_safe_bigint(getattr(st, "st_ctime_ns", None)),
+                                inode=_safe_bigint(getattr(st, "st_ino", None)),
+                                dev=_safe_bigint(getattr(st, "st_dev", None)),
+                                nlink=_safe_bigint(getattr(st, "st_nlink", None)),
+                                extension=extension,
+                                media_type=classify(extension),
+                                state="active",
+                                stat_signature=sig,
+                                is_empty=(st.st_size == 0),
+                                last_seen_job_id=job_id,
+                                first_seen_at=now,
+                                last_seen_at=now,
+                            )
+                        )
+                        progress.discovered += 1
+                    else:
+                        existing.last_seen_at = now
+                        existing.last_seen_job_id = job_id
+                        existing.state = "active"
+                        if existing.stat_signature != sig:
+                            existing.size_bytes = st.st_size
+                            existing.mtime_ns = _safe_bigint(st.st_mtime_ns)
+                            existing.ctime_ns = _safe_bigint(getattr(st, "st_ctime_ns", None))
+                            existing.inode = _safe_bigint(getattr(st, "st_ino", None))
+                            existing.dev = _safe_bigint(getattr(st, "st_dev", None))
+                            existing.nlink = _safe_bigint(getattr(st, "st_nlink", None))
+                            existing.stat_signature = sig
+                            existing.is_empty = st.st_size == 0
+                            existing.partial_hash = None
+                            existing.full_hash = None
+                            existing.hash_input_signature = None
+                        progress.discovered += 1
+                    db.commit()
+            progress.current_root = root.label
+            _save_progress(session_local, job_id, progress)
+    except JobStopped:
+        raise
+    except OSError as exc:
+        with session_local() as db:
+            _log_error(db, job_id, root.id, None, "discover", "io_error", str(exc))
+            db.commit()
+        return "partial"
+
+    # Vollständige Discovery: nicht mehr gesehene aktive Dateien als "missing" markieren.
+    with session_local() as db:
+        candidates = (
+            db.query(File)
+            .filter(File.root_id == root.id, File.state == "active")
+            .all()
+        )
+        for f in candidates:
+            if f.relative_path not in seen_relative_paths:
+                f.state = "missing"
+        db.commit()
+    return "complete"
+
+
+def _hash_candidates(session_local, job_id: str, checker: CooperativeChecker,
+                      progress: ProgressState) -> None:
+    settings = get_settings()
+    sample_bytes = settings.scan.partial_hash_bytes
+
+    # Stufe 1: Teilhash für Größen-Kandidaten (size_bytes > 0, mehrfach vorkommend).
+    with session_local() as db:
+
+        rows = (
+            db.query(File.size_bytes, func.count(File.id))
+            .filter(File.state == "active", File.size_bytes > 0)
+            .group_by(File.size_bytes)
+            .having(func.count(File.id) > 1)
+            .all()
+        )
+        dup_sizes = [r[0] for r in rows]
+
+    for size in dup_sizes:
+        with session_local() as db:
+            files_needing_partial = (
+                db.query(File)
+                .filter(
+                    File.state == "active",
+                    File.size_bytes == size,
+                    File.partial_hash.is_(None),
+                )
+                .all()
+            )
+            file_ids = [f.id for f in files_needing_partial]
+            root_paths = {r.id: r.container_path for r in db.query(Root).all()}
+        for file_id in file_ids:
+            checker.tick()
+            with session_local() as db:
+                f = db.get(File, file_id)
+                if f is None or f.state != "active":
+                    continue
+                root_path = root_paths.get(f.root_id)
+                if root_path is None:
+                    continue
+                abs_path = Path(root_path) / f.relative_path
+                try:
+                    digest = compute_partial_hash(abs_path, f.size_bytes, sample_bytes)
+                    f.partial_hash = digest
+                    f.partial_hash_algo = "sha256-partial"
+                except (OSError, HashError) as exc:
+                    _log_error(db, job_id, f.root_id, f.relative_path, "hash_partial", "hash_error", str(exc))
+                    progress.errors += 1
+                db.commit()
+            progress.processed += 1
+        _save_progress(session_local, job_id, progress, stage="hash")
+
+    # Stufe 2: Vollhash für (size, partial_hash) Kandidaten mit >1 Treffer.
+    with session_local() as db:
+
+        rows = (
+            db.query(File.size_bytes, File.partial_hash, func.count(File.id))
+            .filter(File.state == "active", File.size_bytes > 0, File.partial_hash.isnot(None))
+            .group_by(File.size_bytes, File.partial_hash)
+            .having(func.count(File.id) > 1)
+            .all()
+        )
+        candidate_keys = [(r[0], r[1]) for r in rows]
+
+    for size, partial_hash in candidate_keys:
+        with session_local() as db:
+            files_needing_full = (
+                db.query(File)
+                .filter(
+                    File.state == "active",
+                    File.size_bytes == size,
+                    File.partial_hash == partial_hash,
+                    File.full_hash.is_(None),
+                )
+                .all()
+            )
+            file_ids = [f.id for f in files_needing_full]
+            root_paths = {r.id: r.container_path for r in db.query(Root).all()}
+        for file_id in file_ids:
+            checker.tick()
+            with session_local() as db:
+                f = db.get(File, file_id)
+                if f is None or f.state != "active":
+                    continue
+                root_path = root_paths.get(f.root_id)
+                if root_path is None:
+                    continue
+                abs_path = Path(root_path) / f.relative_path
+                try:
+                    digest = compute_full_hash(abs_path, expected_size=f.size_bytes)
+                    f.full_hash = digest
+                    f.full_hash_algo = "sha256"
+                    f.hash_input_signature = f.stat_signature
+                    f.last_indexed_at = datetime.now(timezone.utc)
+                    progress.bytes_processed += f.size_bytes
+                except (OSError, HashError) as exc:
+                    _log_error(db, job_id, f.root_id, f.relative_path, "hash_full", "hash_error", str(exc))
+                    progress.errors += 1
+                db.commit()
+            progress.processed += 1
+        _save_progress(session_local, job_id, progress, stage="hash")
+
+
+def _build_exact_groups(session_local, job_id: str) -> None:
+    with session_local() as db:
+
+        rows = (
+            db.query(File.full_hash, func.count(File.id))
+            .filter(File.state == "active", File.full_hash.isnot(None))
+            .group_by(File.full_hash)
+            .having(func.count(File.id) > 1)
+            .all()
+        )
+        dup_hashes = [r[0] for r in rows]
+
+        active_hashes_with_group = set()
+        for full_hash in dup_hashes:
+            files = (
+                db.query(File)
+                .filter(File.state == "active", File.full_hash == full_hash)
+                .order_by(File.first_seen_at.asc())
+                .all()
+            )
+            if len(files) < 2:
+                continue
+            active_hashes_with_group.add(full_hash)
+            stable_key = f"exact:{full_hash}"
+            group = db.query(Group).filter(Group.stable_key == stable_key).first()
+            if group is None:
+                group = Group(
+                    type="exact_duplicate",
+                    stable_key=stable_key,
+                    representative_file_id=files[0].id,
+                    rule_version="exact-v1",
+                )
+                db.add(group)
+                db.flush()
+            else:
+                group.updated_at = datetime.now(timezone.utc)
+
+            existing_member_ids = {
+                m.file_id for m in db.query(GroupMember).filter(GroupMember.group_id == group.id).all()
+            }
+            current_ids = {f.id for f in files}
+            for f in files:
+                if f.id not in existing_member_ids:
+                    db.add(GroupMember(group_id=group.id, file_id=f.id, role="member"))
+            for member_id in existing_member_ids - current_ids:
+                db.query(GroupMember).filter(
+                    GroupMember.group_id == group.id, GroupMember.file_id == member_id
+                ).delete()
+
+            existing_pairs = {
+                (m.left_file_id, m.right_file_id)
+                for m in db.query(MatchRecord)
+                .filter(MatchRecord.method == "full_hash")
+                .filter(MatchRecord.left_file_id.in_(current_ids) | MatchRecord.right_file_id.in_(current_ids))
+                .all()
+            }
+            for i in range(len(files)):
+                for j in range(i + 1, len(files)):
+                    left, right = sorted([files[i], files[j]], key=lambda x: x.id)
+                    if (left.id, right.id) in existing_pairs:
+                        continue
+                    hardlinked = (
+                        left.dev is not None
+                        and left.dev == right.dev
+                        and left.inode is not None
+                        and left.inode == right.inode
+                    )
+                    evidence = [
+                        {"type": "sha256", "relation": "equal", "algorithm_version": "sha256-v1"},
+                        {"type": "size", "relation": "equal"},
+                    ]
+                    if hardlinked:
+                        evidence.append({"type": "hardlink", "relation": "same_inode"})
+                    db.add(
+                        MatchRecord(
+                            left_file_id=left.id,
+                            right_file_id=right.id,
+                            method="full_hash",
+                            algorithm_version="sha256-v1",
+                            category="exact_duplicate",
+                            evidence_json=json.dumps(evidence, ensure_ascii=False),
+                            conflicts_json="[]",
+                        )
+                    )
+            db.commit()
+
+        # Gruppen ohne mehr gültige Duplikate (Datei geändert/verschwunden) entfernen.
+        stale_groups = (
+            db.query(Group)
+            .filter(Group.type == "exact_duplicate")
+            .filter(~Group.stable_key.in_([f"exact:{h}" for h in active_hashes_with_group]))
+            .all()
+        )
+        for group in stale_groups:
+            db.query(GroupMember).filter(GroupMember.group_id == group.id).delete()
+            db.delete(group)
+        db.commit()
+
+
+def run_job_sync(job_id: str) -> None:
+    session_local = get_sessionmaker()
+    checker = CooperativeChecker(session_local, job_id)
+    progress = ProgressState()
+
+    with session_local() as db:
+        job = db.get(Job, job_id)
+        if job is None:
+            return
+        job.state = "running"
+        job.started_at = datetime.now(timezone.utc)
+        job.heartbeat_at = datetime.now(timezone.utc)
+        job.lease_token = str(uuid.uuid4())
+        job.stage = "discover"
+        job_roots = db.query(JobRoot).filter(JobRoot.job_id == job_id).all()
+        root_ids = [jr.root_id for jr in job_roots]
+        profile = job.profile
+        db.commit()
+
+    final_state = "completed"
+    message = None
+    try:
+        with session_local() as db:
+            roots = db.query(Root).filter(Root.id.in_(root_ids), Root.enabled.is_(True)).all()
+        any_partial = False
+        for root in roots:
+            completeness = _discover_root(session_local, job_id, root, checker, progress)
+            if completeness != "complete":
+                any_partial = True
+            with session_local() as db:
+                jr = (
+                    db.query(JobRoot)
+                    .filter(JobRoot.job_id == job_id, JobRoot.root_id == root.id)
+                    .first()
+                )
+                if jr:
+                    jr.stage = "discover_done"
+                    jr.completeness = completeness
+                    jr.discovered_count = progress.discovered
+                    db.commit()
+
+        if profile == "exact":
+            _save_progress(session_local, job_id, progress, stage="hash")
+            _hash_candidates(session_local, job_id, checker, progress)
+
+            _save_progress(session_local, job_id, progress, stage="match")
+            _build_exact_groups(session_local, job_id)
+        else:
+            _save_progress(session_local, job_id, progress, stage="report")
+
+        final_state = "completed_with_errors" if (any_partial or progress.errors) else "completed"
+    except JobStopped as stop:
+        final_state = "canceled" if stop.reason == "canceled" else "paused"
+        message = f"Gestoppt: {stop.reason}"
+    except Exception as exc:  # noqa: BLE001 - Job darf Worker-Loop nicht crashen
+        logger.exception("Job %s fehlgeschlagen", job_id)
+        final_state = "failed"
+        message = str(exc)
+
+    with session_local() as db:
+        job = db.get(Job, job_id)
+        if job is None:
+            return
+        job.state = final_state
+        job.cancel_requested = False
+        job.pause_requested = False
+        job.progress_json = json.dumps(progress.as_dict())
+        job.message = message
+        if final_state in ("completed", "completed_with_errors", "canceled", "failed"):
+            job.finished_at = datetime.now(timezone.utc)
+        db.commit()
+
+
+def recover_interrupted_jobs() -> int:
+    """Beim Containerstart: verwaiste laufende Jobs als unterbrochen markieren."""
+    session_local = get_sessionmaker()
+    count = 0
+    with session_local() as db:
+        stale_jobs = (
+            db.query(Job)
+            .filter(Job.state.in_(["running", "pausing", "canceling"]))
+            .all()
+        )
+        for job in stale_jobs:
+            job.state = "interrupted"
+            job.finished_at = datetime.now(timezone.utc)
+            job.message = "Prozess wurde neu gestartet; Job wurde als unterbrochen markiert."
+            count += 1
+        db.commit()
+    return count
+
+
+def claim_next_job() -> str | None:
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        job = (
+            db.query(Job)
+            .filter(Job.state == "queued")
+            .order_by(Job.created_at.asc())
+            .first()
+        )
+        if job is None:
+            return None
+        job.state = "running"
+        job.heartbeat_at = datetime.now(timezone.utc)
+        db.commit()
+        return job.id

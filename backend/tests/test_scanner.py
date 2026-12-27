@@ -1,0 +1,347 @@
+from __future__ import annotations
+
+import os
+
+import pytest
+
+
+def _make_root_row(db, label, path, enabled=True):
+    from app.models import Root
+
+    root = Root(label=label, container_path=str(path), enabled=enabled, validation_status="ok")
+    db.add(root)
+    db.commit()
+    db.refresh(root)
+    return root
+
+
+def _make_job(db, root_ids, profile="exact"):
+    from app.models import Job, JobRoot
+
+    job = Job(profile=profile, state="queued", stage="discover")
+    db.add(job)
+    db.flush()
+    for rid in root_ids:
+        db.add(JobRoot(job_id=job.id, root_id=rid))
+    db.commit()
+    db.refresh(job)
+    return job
+
+
+def test_exact_duplicates_detected_across_different_names(app_env):
+    from app.db import get_sessionmaker
+    from app.models import File, Group, GroupMember, MatchRecord
+    from app.scanner import run_job_sync
+
+    scan_base = app_env["scan_base"]
+    root_dir = scan_base / "filme"
+    root_dir.mkdir()
+    content = b"identical movie bytes " * 1000
+    (root_dir / "Interstellar.1080p.mkv").write_bytes(content)
+    (root_dir / "Interstellar_copy.mkv").write_bytes(content)
+    (root_dir / "unrelated.mkv").write_bytes(b"something else entirely")
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = _make_root_row(db, "Filme", root_dir)
+        root_id = root.id
+        job = _make_job(db, [root_id])
+        job_id = job.id
+
+    run_job_sync(job_id)
+
+    with session_local() as db:
+        files = db.query(File).filter(File.root_id == root_id).all()
+        assert len(files) == 3
+        hashed = {f.relative_path: f for f in files}
+        assert hashed["Interstellar.1080p.mkv"].full_hash == hashed["Interstellar_copy.mkv"].full_hash
+        assert hashed["unrelated.mkv"].full_hash != hashed["Interstellar.1080p.mkv"].full_hash
+
+        groups = db.query(Group).filter(Group.type == "exact_duplicate").all()
+        assert len(groups) == 1
+        members = db.query(GroupMember).filter(GroupMember.group_id == groups[0].id).all()
+        assert len(members) == 2
+        matches = db.query(MatchRecord).filter(MatchRecord.category == "exact_duplicate").all()
+        assert len(matches) == 1
+
+
+def test_same_size_different_content_not_grouped(app_env):
+    from app.db import get_sessionmaker
+    from app.models import Group
+    from app.scanner import run_job_sync
+
+    scan_base = app_env["scan_base"]
+    root_dir = scan_base / "data"
+    root_dir.mkdir()
+    (root_dir / "a.bin").write_bytes(b"A" * 5000)
+    (root_dir / "b.bin").write_bytes(b"B" * 5000)
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = _make_root_row(db, "Daten", root_dir)
+        job = _make_job(db, [root.id])
+        job_id = job.id
+
+    run_job_sync(job_id)
+
+    with session_local() as db:
+        groups = db.query(Group).filter(Group.type == "exact_duplicate").all()
+        assert len(groups) == 0
+
+
+def test_matching_partial_hash_but_different_middle_not_grouped(app_env):
+    from app.config import get_settings
+    from app.db import get_sessionmaker
+    from app.models import Group
+    from app.scanner import run_job_sync
+
+    settings = get_settings()
+    settings.scan.partial_hash_bytes = 8
+
+    scan_base = app_env["scan_base"]
+    root_dir = scan_base / "data"
+    root_dir.mkdir()
+    head_tail = b"HEAD1234"
+    (root_dir / "a.bin").write_bytes(head_tail + b"middleA" + head_tail)
+    (root_dir / "b.bin").write_bytes(head_tail + b"middleB" + head_tail)
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = _make_root_row(db, "Daten", root_dir)
+        job = _make_job(db, [root.id])
+        job_id = job.id
+
+    run_job_sync(job_id)
+
+    with session_local() as db:
+        from app.models import File
+
+        files = {f.relative_path: f for f in db.query(File).all()}
+        assert files["a.bin"].partial_hash == files["b.bin"].partial_hash
+        assert files["a.bin"].full_hash != files["b.bin"].full_hash
+        groups = db.query(Group).filter(Group.type == "exact_duplicate").all()
+        assert len(groups) == 0
+
+
+def test_empty_files_are_tagged_but_not_grouped(app_env):
+    from app.db import get_sessionmaker
+    from app.models import File, Group
+    from app.scanner import run_job_sync
+
+    scan_base = app_env["scan_base"]
+    root_dir = scan_base / "data"
+    root_dir.mkdir()
+    (root_dir / "empty1.txt").write_bytes(b"")
+    (root_dir / "empty2.txt").write_bytes(b"")
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = _make_root_row(db, "Daten", root_dir)
+        job = _make_job(db, [root.id])
+        job_id = job.id
+
+    run_job_sync(job_id)
+
+    with session_local() as db:
+        files = db.query(File).all()
+        assert all(f.is_empty for f in files)
+        assert all(f.full_hash is None for f in files)  # Größe 0 wird nicht gehasht/gruppiert
+        groups = db.query(Group).filter(Group.type == "exact_duplicate").all()
+        assert len(groups) == 0
+
+
+def test_hardlink_detected_as_evidence(app_env):
+    from app.db import get_sessionmaker
+    from app.models import MatchRecord
+    from app.scanner import run_job_sync
+
+    scan_base = app_env["scan_base"]
+    root_dir = scan_base / "data"
+    root_dir.mkdir()
+    original = root_dir / "orig.bin"
+    original.write_bytes(b"hardlinked content" * 100)
+    linked = root_dir / "linked.bin"
+    try:
+        os.link(original, linked)
+    except OSError:
+        pytest.skip("Hardlinks in dieser Umgebung nicht erstellbar")
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = _make_root_row(db, "Daten", root_dir)
+        job = _make_job(db, [root.id])
+        job_id = job.id
+
+    run_job_sync(job_id)
+
+    with session_local() as db:
+        from app.models import File
+
+        files = {f.relative_path: f for f in db.query(File).all()}
+        a, b = files["orig.bin"], files["linked.bin"]
+        if a.inode is None or b.inode is None or a.dev is None or b.dev is None:
+            pytest.skip(
+                "Dateiindex/Geräte-ID (inode/dev) auf dieser Plattform nicht im "
+                "SQLite-INTEGER-Bereich darstellbar (z. B. manche Windows-Dateisysteme) - "
+                "Hardlink-Erkennung ist dort bewusst konservativ deaktiviert, siehe "
+                "app.scanner._safe_bigint."
+            )
+        matches = db.query(MatchRecord).filter(MatchRecord.category == "exact_duplicate").all()
+        assert len(matches) == 1
+        import json
+
+        evidence_types = {e["type"] for e in json.loads(matches[0].evidence_json)}
+        assert "hardlink" in evidence_types
+
+
+def test_missing_file_marked_not_deleted(app_env):
+    from app.db import get_sessionmaker
+    from app.models import File
+    from app.scanner import run_job_sync
+
+    scan_base = app_env["scan_base"]
+    root_dir = scan_base / "data"
+    root_dir.mkdir()
+    victim = root_dir / "gone.bin"
+    victim.write_bytes(b"temporary")
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = _make_root_row(db, "Daten", root_dir)
+        root_id = root.id
+        job1 = _make_job(db, [root_id])
+        job1_id = job1.id
+
+    run_job_sync(job1_id)
+    victim.unlink()
+
+    with session_local() as db:
+        job2 = _make_job(db, [root_id])
+        job2_id = job2.id
+
+    run_job_sync(job2_id)
+
+    with session_local() as db:
+        f = db.query(File).filter(File.relative_path == "gone.bin").first()
+        assert f is not None  # niemals aus der DB gelöscht
+        assert f.state == "missing"
+
+
+def test_unreachable_root_does_not_mass_mark_missing(app_env):
+    from app.db import get_sessionmaker
+    from app.models import File, JobRoot
+    from app.scanner import run_job_sync
+
+    scan_base = app_env["scan_base"]
+    root_dir = scan_base / "data"
+    root_dir.mkdir()
+    (root_dir / "a.bin").write_bytes(b"content a")
+    (root_dir / "b.bin").write_bytes(b"content b")
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = _make_root_row(db, "Daten", root_dir)
+        root_id = root.id
+        job1 = _make_job(db, [root_id])
+        job1_id = job1.id
+
+    run_job_sync(job1_id)
+
+    # Root "verschwindet" (z. B. Mountverlust) - Verzeichnis entfernen.
+    for child in root_dir.iterdir():
+        child.unlink()
+    root_dir.rmdir()
+
+    with session_local() as db:
+        job2 = _make_job(db, [root_id])
+        job2_id = job2.id
+
+    run_job_sync(job2_id)
+
+    with session_local() as db:
+        files = db.query(File).filter(File.root_id == root_id).all()
+        assert all(f.state == "active" for f in files)  # keine Massen-Missing-Markierung
+        jr = db.query(JobRoot).filter(JobRoot.job_id == job2_id).first()
+        assert jr.completeness == "partial"
+
+
+def test_cancel_request_stops_job_cooperatively(app_env):
+    from app.db import get_sessionmaker
+    from app.models import Job
+    from app.scanner import run_job_sync
+
+    scan_base = app_env["scan_base"]
+    root_dir = scan_base / "data"
+    root_dir.mkdir()
+    for i in range(10):
+        (root_dir / f"f{i}.bin").write_bytes(os.urandom(100))
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = _make_root_row(db, "Daten", root_dir)
+        job = _make_job(db, [root.id])
+        job_id = job.id
+        job.cancel_requested = True
+        db.commit()
+
+    run_job_sync(job_id)
+
+    with session_local() as db:
+        job = db.get(Job, job_id)
+        assert job.state == "canceled"
+
+
+def test_inventory_profile_skips_hashing(app_env):
+    from app.db import get_sessionmaker
+    from app.models import File
+    from app.scanner import run_job_sync
+
+    scan_base = app_env["scan_base"]
+    root_dir = scan_base / "data"
+    root_dir.mkdir()
+    (root_dir / "a.bin").write_bytes(b"same")
+    (root_dir / "b.bin").write_bytes(b"same")
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = _make_root_row(db, "Daten", root_dir)
+        job = _make_job(db, [root.id], profile="inventory")
+        job_id = job.id
+
+    run_job_sync(job_id)
+
+    with session_local() as db:
+        files = db.query(File).all()
+        assert len(files) == 2
+        assert all(f.full_hash is None for f in files)
+
+
+def test_rerun_is_idempotent(app_env):
+    from app.db import get_sessionmaker
+    from app.models import File, Group, MatchRecord
+    from app.scanner import run_job_sync
+
+    scan_base = app_env["scan_base"]
+    root_dir = scan_base / "data"
+    root_dir.mkdir()
+    content = b"dup content" * 50
+    (root_dir / "a.bin").write_bytes(content)
+    (root_dir / "b.bin").write_bytes(content)
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = _make_root_row(db, "Daten", root_dir)
+        root_id = root.id
+        job1 = _make_job(db, [root_id])
+        job1_id = job1.id
+    run_job_sync(job1_id)
+
+    with session_local() as db:
+        job2 = _make_job(db, [root_id])
+        job2_id = job2.id
+    run_job_sync(job2_id)
+
+    with session_local() as db:
+        assert db.query(File).count() == 2
+        assert db.query(Group).filter(Group.type == "exact_duplicate").count() == 1
+        assert db.query(MatchRecord).filter(MatchRecord.category == "exact_duplicate").count() == 1

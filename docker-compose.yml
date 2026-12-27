@@ -1,0 +1,36 @@
+# Lokales Entwicklungs-/Testsetup — NICHT die Unraid-Produktionsvorlage.
+# Für Unraid siehe examples/compose.example.yml (echte Freigaben, PUID/PGID
+# prüfen, siehe docs/03_ARCHITEKTUR_UND_UNRAID.md).
+#
+# Nutzung:
+#   docker/dev/generate_fixtures.sh   # einmalig synthetische Testdateien anlegen
+#   docker compose up --build
+#   # UI/API unter http://localhost:8788, Setup-Token siehe
+#   # docker/dev-data/config/secrets/bootstrap_token
+#
+# Quell-Testdaten sind rein synthetisch (siehe AGENTS.md); keine echten
+# Mediendateien des Benutzers werden hier verwendet.
+services:
+  mdi:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: media-duplicate-inspector:dev
+    container_name: media-duplicate-inspector-dev
+    user: "${MDI_UID:-1000}:${MDI_GID:-100}"
+    ports:
+      - "8788:8080"
+    environment:
+      TZ: Europe/Berlin
+      MDI_COOKIE_SECURE: "0" # nur lokal per http://localhost ohne TLS-Terminierung
+    volumes:
+      - ./docker/dev-data/config:/config
+      - ./docker/dev-data/scan:/scan:ro
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped

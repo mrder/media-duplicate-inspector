@@ -1,0 +1,365 @@
+import { Fragment, useState, type FormEvent } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, ApiError } from "../api/client";
+import type { Job, RootInfo, ScanErrorEntry } from "../api/types";
+import { ErrorBanner, LoadingState, StatusBadge } from "../components/Feedback";
+import { useAuth } from "../context/AuthContext";
+import { formatBytes, formatDateTime } from "../utils/format";
+
+function NewRootForm({ onCreated }: { onCreated: () => void }) {
+  const [label, setLabel] = useState("");
+  const [containerPath, setContainerPath] = useState("/scan/");
+  const [enabled, setEnabled] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      await api.post("/roots", { label, container_path: containerPath, enabled });
+      setLabel("");
+      setContainerPath("/scan/");
+      onCreated();
+    } catch (err) {
+      setError(err instanceof ApiError ? String(err.detail) : "Root konnte nicht angelegt werden.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={onSubmit}>
+      {error && <div className="error-banner">{error}</div>}
+      <div className="field">
+        <label htmlFor="root-label">Bezeichnung</label>
+        <input id="root-label" value={label} onChange={(e) => setLabel(e.target.value)} required style={{ width: "100%" }} />
+      </div>
+      <div className="field">
+        <label htmlFor="root-path">Container-Pfad (unterhalb von /scan, read-only gemountet)</label>
+        <input
+          id="root-path"
+          value={containerPath}
+          onChange={(e) => setContainerPath(e.target.value)}
+          required
+          style={{ width: "100%" }}
+        />
+      </div>
+      <div className="field" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <input id="root-enabled" type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+        <label htmlFor="root-enabled" style={{ margin: 0 }}>
+          Nach Validierung aktivieren
+        </label>
+      </div>
+      <button className="btn" type="submit" disabled={busy}>
+        {busy ? "Wird angelegt…" : "Root anlegen"}
+      </button>
+    </form>
+  );
+}
+
+function RootsTable({ roots, canManage, onChanged }: { roots: RootInfo[]; canManage: boolean; onChanged: () => void }) {
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  async function toggleEnabled(root: RootInfo) {
+    setBusyId(root.id);
+    try {
+      await api.patch(`/roots/${root.id}`, { enabled: !root.enabled });
+      onChanged();
+    } catch {
+      // Fehler wird über die anschließende Neuabfrage sichtbar (Status bleibt unverändert).
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function revalidate(root: RootInfo) {
+    setBusyId(root.id);
+    try {
+      await api.post(`/roots/${root.id}/validate`);
+      onChanged();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  if (roots.length === 0) {
+    return <p className="muted">Noch keine Scan-Wurzel konfiguriert.</p>;
+  }
+
+  return (
+    <div className="table-scroll">
+      <table className="data-table">
+        <thead>
+          <tr>
+            <th>Label</th>
+            <th>Pfad</th>
+            <th>Status</th>
+            <th>Aktiviert</th>
+            {canManage && <th>Aktionen</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {roots.map((r) => (
+            <tr key={r.id}>
+              <td>{r.label}</td>
+              <td className="path" title={r.container_path}>
+                {r.container_path}
+              </td>
+              <td>
+                <StatusBadge status={r.validation_status} />
+                {r.validation_message && <div className="faint" style={{ marginTop: 2 }}>{r.validation_message}</div>}
+              </td>
+              <td>{r.enabled ? "Ja" : "Nein"}</td>
+              {canManage && (
+                <td>
+                  <div className="chip-group">
+                    <button className="btn btn-secondary btn-small" disabled={busyId === r.id} onClick={() => void revalidate(r)}>
+                      Prüfen
+                    </button>
+                    <button className="btn btn-secondary btn-small" disabled={busyId === r.id} onClick={() => void toggleEnabled(r)}>
+                      {r.enabled ? "Deaktivieren" : "Aktivieren"}
+                    </button>
+                  </div>
+                </td>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function JobCreator({ roots, onStarted }: { roots: RootInfo[]; onStarted: () => void }) {
+  const [selected, setSelected] = useState<string[]>([]);
+  const [profile, setProfile] = useState<"inventory" | "exact">("exact");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const enabledRoots = roots.filter((r) => r.enabled);
+
+  function toggle(id: string) {
+    setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+  }
+
+  async function start() {
+    setError(null);
+    if (selected.length === 0) {
+      setError("Bitte mindestens eine aktivierte Root auswählen.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await api.post("/jobs", { root_ids: selected, profile });
+      setSelected([]);
+      onStarted();
+    } catch (err) {
+      setError(err instanceof ApiError ? String(err.detail) : "Job konnte nicht gestartet werden.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (enabledRoots.length === 0) {
+    return <p className="muted">Keine aktivierte Root vorhanden. Erst oben eine Root anlegen und aktivieren.</p>;
+  }
+
+  return (
+    <div>
+      {error && <div className="error-banner">{error}</div>}
+      <div className="field">
+        <label>Wurzeln</label>
+        <div className="chip-group">
+          {enabledRoots.map((r) => (
+            <label key={r.id} style={{ display: "flex", alignItems: "center", gap: 6, margin: 0 }}>
+              <input type="checkbox" checked={selected.includes(r.id)} onChange={() => toggle(r.id)} />
+              {r.label}
+            </label>
+          ))}
+        </div>
+      </div>
+      <div className="field">
+        <label htmlFor="profile">Profil</label>
+        <select id="profile" value={profile} onChange={(e) => setProfile(e.target.value as "inventory" | "exact")}>
+          <option value="exact">Exakte Duplikate (Inventar + Hash + Gruppierung)</option>
+          <option value="inventory">Nur Inventar (schnell, kein Hashing)</option>
+        </select>
+      </div>
+      <button className="btn" onClick={() => void start()} disabled={busy}>
+        {busy ? "Wird gestartet…" : "Scan starten"}
+      </button>
+    </div>
+  );
+}
+
+function JobErrorsPanel({ jobId }: { jobId: string }) {
+  const { data } = useQuery({
+    queryKey: ["job-errors", jobId],
+    queryFn: () => api.get<ScanErrorEntry[]>(`/jobs/${jobId}/errors`),
+  });
+  if (!data || data.length === 0) return <p className="faint">Keine Fehler protokolliert.</p>;
+  return (
+    <ul style={{ margin: 0, paddingLeft: 18 }}>
+      {data.map((e) => (
+        <li key={e.id} className="faint">
+          [{e.stage}/{e.code}] {e.relative_path ?? "(Root)"}: {e.message}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function JobsList({ jobs, canManage, onChanged }: { jobs: Job[]; canManage: boolean; onChanged: () => void }) {
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  async function act(job: Job, action: "pause" | "resume" | "cancel") {
+    setBusyId(job.id);
+    try {
+      await api.post(`/jobs/${job.id}/${action}`);
+      onChanged();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  if (jobs.length === 0) return <p className="muted">Noch keine Scan-Jobs ausgeführt.</p>;
+
+  return (
+    <div className="table-scroll">
+      <table className="data-table">
+        <thead>
+          <tr>
+            <th>Erstellt</th>
+            <th>Profil</th>
+            <th>Status</th>
+            <th>Stufe</th>
+            <th className="num">Entdeckt</th>
+            <th className="num">Verarbeitet</th>
+            <th className="num">Fehler</th>
+            {canManage && <th>Aktionen</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {jobs.map((job) => (
+            <Fragment key={job.id}>
+              <tr className="group-row" onClick={() => setExpanded(expanded === job.id ? null : job.id)}>
+                <td>{formatDateTime(job.created_at)}</td>
+                <td>{job.profile}</td>
+                <td>
+                  <StatusBadge status={job.state} />
+                </td>
+                <td>{job.stage}</td>
+                <td className="num">{job.progress.discovered ?? 0}</td>
+                <td className="num">{job.progress.processed ?? 0}</td>
+                <td className="num">{job.progress.errors ?? 0}</td>
+                {canManage && (
+                  <td onClick={(e) => e.stopPropagation()}>
+                    <div className="chip-group">
+                      {job.state === "running" && (
+                        <button className="btn btn-secondary btn-small" disabled={busyId === job.id} onClick={() => void act(job, "pause")}>
+                          Pausieren
+                        </button>
+                      )}
+                      {job.state === "paused" && (
+                        <button className="btn btn-secondary btn-small" disabled={busyId === job.id} onClick={() => void act(job, "resume")}>
+                          Fortsetzen
+                        </button>
+                      )}
+                      {["queued", "running", "pausing"].includes(job.state) && (
+                        <button className="btn btn-danger btn-small" disabled={busyId === job.id} onClick={() => void act(job, "cancel")}>
+                          Abbrechen
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                )}
+              </tr>
+              {expanded === job.id && (
+                <tr className="member-row">
+                  <td colSpan={canManage ? 8 : 7}>
+                    {job.message && <p className="faint">{job.message}</p>}
+                    <p className="faint">
+                      Bytes verarbeitet: {formatBytes(job.progress.bytes_processed ?? 0)} · Aktuelle Root:{" "}
+                      {job.progress.current_root ?? "—"}
+                    </p>
+                    <p className="section-title">Root-Fortschritt</p>
+                    <ul style={{ margin: 0, paddingLeft: 18 }}>
+                      {job.roots.map((r) => (
+                        <li key={r.root_id} className="faint">
+                          {r.label}: {r.stage}, entdeckt {r.discovered_count}, Vollständigkeit {r.completeness}
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="section-title" style={{ marginTop: 10 }}>
+                      Fehler
+                    </p>
+                    <JobErrorsPanel jobId={job.id} />
+                  </td>
+                </tr>
+              )}
+            </Fragment>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export default function ScansPage() {
+  const { user } = useAuth();
+  const canManage = user?.role === "admin";
+  const queryClient = useQueryClient();
+
+  const rootsQuery = useQuery({ queryKey: ["roots"], queryFn: () => api.get<RootInfo[]>("/roots") });
+  const jobsQuery = useQuery({
+    queryKey: ["jobs"],
+    queryFn: () => api.get<Job[]>("/jobs", { limit: 20 }),
+    refetchInterval: 3000,
+  });
+
+  function invalidateAll() {
+    void queryClient.invalidateQueries({ queryKey: ["roots"] });
+    void queryClient.invalidateQueries({ queryKey: ["jobs"] });
+    void queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+  }
+
+  return (
+    <div>
+      <div className="page-header">
+        <div>
+          <h1>Scans</h1>
+          <p>Wurzeln verwalten, Profil wählen und Scans mit Pause/Fortsetzen/Abbrechen steuern.</p>
+        </div>
+      </div>
+
+      {rootsQuery.error && <ErrorBanner error={rootsQuery.error} />}
+
+      <div className="card">
+        <p className="section-title">Scan-Wurzeln</p>
+        {rootsQuery.isLoading ? <LoadingState /> : <RootsTable roots={rootsQuery.data ?? []} canManage={canManage} onChanged={invalidateAll} />}
+      </div>
+
+      {canManage && (
+        <div className="card">
+          <p className="section-title">Neue Root anlegen</p>
+          <NewRootForm onCreated={invalidateAll} />
+        </div>
+      )}
+
+      {canManage && (
+        <div className="card">
+          <p className="section-title">Scan starten</p>
+          <JobCreator roots={rootsQuery.data ?? []} onStarted={invalidateAll} />
+        </div>
+      )}
+
+      <div className="card">
+        <p className="section-title">Jobverlauf</p>
+        {jobsQuery.error && <ErrorBanner error={jobsQuery.error} />}
+        {jobsQuery.isLoading ? <LoadingState /> : <JobsList jobs={jobsQuery.data ?? []} canManage={canManage} onChanged={invalidateAll} />}
+      </div>
+    </div>
+  );
+}

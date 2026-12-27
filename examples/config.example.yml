@@ -1,0 +1,113 @@
+# Konfigurationsvertrag: geplant, erst nach Implementierung einsetzbar.
+# Alle Host-Pfade sind Anzeigenamen — Docker bind mounts getrennt konfigurieren.
+# Keine echten API-Keys in diese Datei eintragen oder committen.
+schema_version: 1
+instance_name: "Media Duplicate Inspector"
+locale: de-DE
+timezone: Europe/Berlin
+mode: read_only
+require_readonly_mounts: true
+auth:
+  required: true
+  bootstrap_secret_file: /config/secrets/bootstrap_token
+  roles: ["admin", "viewer"]
+storage:
+  data_dir: /config
+  sqlite_path: /config/mdi.sqlite3
+  preview_cache_max_bytes: 2147483648
+  job_log_retention_days: 30
+roots:
+  - id: filme
+    label: Filme
+    container_path: /scan/filme
+    host_display_hint: /mnt/user/DEINE_FILMFREIGABE
+    view_mode: logical
+    alias_domain: user-shares
+    enabled: false
+    excludes: ["**/extras/**", "**/sample/**", "**/incomplete/**"]
+  - id: serien
+    label: Serien
+    container_path: /scan/serien
+    host_display_hint: /mnt/user/DEINE_SERIENFREIGABE
+    view_mode: logical
+    alias_domain: user-shares
+    enabled: false
+  - id: fotos
+    label: Fotos
+    container_path: /scan/fotos
+    host_display_hint: /mnt/user/DEINE_FOTOFREIGABE
+    view_mode: logical
+    alias_domain: user-shares
+    enabled: false
+  - id: musik
+    label: Musik
+    container_path: /scan/musik
+    host_display_hint: /mnt/user/DEINE_MUSIKFREIGABE
+    view_mode: logical
+    alias_domain: user-shares
+    enabled: false
+  - id: dokumente
+    label: Dokumente
+    container_path: /scan/dokumente
+    host_display_hint: /mnt/user/DEINE_DOKUMENTFREIGABE
+    view_mode: logical
+    alias_domain: user-shares
+    enabled: false
+scan:
+  default_profile: inventory
+  recursive: true
+  follow_symlinks: false
+  exclude_globs: ["**/appdata/**", "**/domains/**", "**/system/**", "**/.git/**", "**/incomplete/**", "**/.Trash*/**", "**/lost+found/**"]
+  exclude_extensions: ["part", "tmp", "qcow2", "vmdk", "vhdx"]
+  hardlink_detection: true
+  full_hash: sha256
+  partial_hash_bytes: 65536
+  byte_compare_default: false
+  name_threshold: 70
+  strong_name_threshold: 90
+  candidate_limit_per_file: 100
+  heavy_workers: 2
+  per_root_heavy_workers: 1
+  video_workers: 1
+  ffmpeg_threads: 2
+  probe_timeout_seconds: 45
+  fingerprint_timeout_seconds: 300
+  max_image_pixels: 60000000
+  perceptual:
+    enabled_default: false
+    video_samples: 12
+    video_duration_tolerance_percent: 5
+    image_hash: phash
+  schedule:
+    enabled: false
+    cron: "0 3 * * 0"
+integrations:
+  jellyfin:
+    enabled: false
+    base_url: "http://192.168.178.79:8096"
+    api_key_file: /config/secrets/jellyfin_api_key
+    page_size: 200
+    timeout_seconds: 15
+    # Jellyfin-interne Pfade vor Aktivierung anhand des Container-Mappings prüfen.
+    path_mapping:
+      - source_prefix: /movies
+        root_id: filme
+        relative_prefix: ""
+      - source_prefix: /tv
+        root_id: serien
+        relative_prefix: ""
+  radarr: {enabled: false}
+  sonarr: {enabled: false}
+  tmdb: {enabled: false, send_title_year_only: true}
+  musicbrainz: {enabled: false}
+  external_fingerprint_uploads: false
+quality:
+  default_profile: compare_only
+  preferred_audio_languages: ["deu", "ger", "eng"]
+  prefer_lossless_audio: true
+  require_matching_edition_for_preference: true
+reports:
+  csv_delimiter: ";"
+  decimal_units: false
+  hide_gps_exif: true
+  allow_export: true

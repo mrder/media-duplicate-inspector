@@ -1,0 +1,75 @@
+from __future__ import annotations
+
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import or_
+from sqlalchemy.orm import Session
+
+from app.db import get_db
+from app.models import File, Root, User
+from app.schemas import FileOut, FilesPage, PageMeta
+from app.security import get_current_user
+from app.serializers import file_to_out
+
+router = APIRouter(prefix="/api/v1/files", tags=["files"])
+
+SORT_FIELDS = {
+    "name": File.relative_path,
+    "size": File.size_bytes,
+    "last_seen": File.last_seen_at,
+}
+
+
+@router.get("", response_model=FilesPage)
+def list_files(
+    root_id: str | None = None,
+    media_type: str | None = None,
+    state: str | None = None,
+    search: str | None = None,
+    min_size_bytes: int | None = Query(default=None, ge=0),
+    max_size_bytes: int | None = Query(default=None, ge=0),
+    has_full_hash: bool | None = None,
+    is_empty: bool | None = None,
+    sort: Literal["name", "size", "last_seen"] = "name",
+    sort_direction: Literal["asc", "desc"] = "asc",
+    limit: int = Query(default=50, le=500),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    _user: User = Depends(get_current_user),
+) -> FilesPage:
+    q = db.query(File)
+    if root_id:
+        q = q.filter(File.root_id == root_id)
+    if media_type:
+        q = q.filter(File.media_type == media_type)
+    if state:
+        q = q.filter(File.state == state)
+    if search:
+        like = f"%{search}%"
+        q = q.filter(or_(File.relative_path.ilike(like), File.extension.ilike(like)))
+    if min_size_bytes is not None:
+        q = q.filter(File.size_bytes >= min_size_bytes)
+    if max_size_bytes is not None:
+        q = q.filter(File.size_bytes <= max_size_bytes)
+    if has_full_hash is not None:
+        q = q.filter(File.full_hash.isnot(None) if has_full_hash else File.full_hash.is_(None))
+    if is_empty is not None:
+        q = q.filter(File.is_empty.is_(is_empty))
+
+    total = q.count()
+    sort_col = SORT_FIELDS[sort]
+    order = sort_col.asc() if sort_direction == "asc" else sort_col.desc()
+    rows = q.order_by(order, File.id.asc()).offset(offset).limit(limit).all()
+
+    root_labels = {r.id: r.label for r in db.query(Root).all()}
+    items = [file_to_out(db, f, root_labels.get(f.root_id, "?")) for f in rows]
+    return FilesPage(items=items, page=PageMeta(total=total, limit=limit, offset=offset))
+
+
+@router.get("/{file_id}", response_model=FileOut)
+def get_file(file_id: str, db: Session = Depends(get_db), _user: User = Depends(get_current_user)) -> FileOut:
+    f = db.get(File, file_id)
+    if f is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Datei nicht gefunden")
+    return file_to_out(db, f)

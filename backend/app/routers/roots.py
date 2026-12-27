@@ -1,0 +1,153 @@
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.orm import Session
+
+from app.db import get_db
+from app.models import AuditLogEntry, Root, User
+from app.path_safety import (
+    PathSafetyError,
+    iter_dir_safe,
+    resolve_root_path,
+    validate_relative_browse_path,
+    validate_root_is_usable,
+)
+from app.schemas import DirectoryEntryOut, RootCreate, RootOut, RootUpdate
+from app.security import get_current_user, require_admin
+from app.serializers import root_to_out
+
+router = APIRouter(prefix="/api/v1/roots", tags=["roots"])
+
+
+def _check_overlap(db: Session, resolved_path: str, exclude_root_id: str | None = None) -> None:
+    for other in db.query(Root).all():
+        if exclude_root_id and other.id == exclude_root_id:
+            continue
+        other_path = other.container_path
+        if resolved_path == other_path:
+            raise HTTPException(status.HTTP_409_CONFLICT, detail="Root-Pfad bereits konfiguriert")
+        if resolved_path.startswith(other_path.rstrip("/") + "/") or other_path.startswith(
+            resolved_path.rstrip("/") + "/"
+        ):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                detail=f"Root überschneidet sich mit bestehender Root '{other.label}'",
+            )
+
+
+@router.get("", response_model=list[RootOut])
+def list_roots(db: Session = Depends(get_db), _user: User = Depends(get_current_user)) -> list[RootOut]:
+    return [root_to_out(r) for r in db.query(Root).order_by(Root.created_at.asc()).all()]
+
+
+@router.post("", response_model=RootOut, status_code=status.HTTP_201_CREATED)
+def create_root(
+    payload: RootCreate, db: Session = Depends(get_db), _admin: User = Depends(require_admin)
+) -> RootOut:
+    try:
+        resolve_root_path(payload.container_path)
+    except PathSafetyError as exc:
+        # Harte Sicherheitsgrenze (außerhalb scan_base, Traversal, kein Verzeichnis):
+        # kein DB-Eintrag, kein Soft-Fallback. Der RO-Mount-Status ist davon getrennt
+        # und wird unten weich (ok/unconfirmed_ro/error) behandelt.
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    resolved, val_status, val_message = validate_root_is_usable(payload.container_path)
+    _check_overlap(db, str(resolved))
+
+    root = Root(
+        label=payload.label,
+        container_path=str(resolved),
+        host_display_hint=payload.host_display_hint,
+        view_mode=payload.view_mode,
+        enabled=payload.enabled and val_status != "error",
+        exclude_globs_json=json.dumps(payload.exclude_globs, ensure_ascii=False),
+        validation_status=val_status,
+        validation_message=val_message,
+        last_validated_at=datetime.now(timezone.utc),
+    )
+    db.add(root)
+    db.commit()
+    db.refresh(root)
+    db.add(AuditLogEntry(user_id=_admin.id, action="root_created", detail_json=json.dumps({"root_id": root.id})))
+    db.commit()
+    return root_to_out(root)
+
+
+@router.patch("/{root_id}", response_model=RootOut)
+def update_root(
+    root_id: str,
+    payload: RootUpdate,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> RootOut:
+    root = db.get(Root, root_id)
+    if root is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Root nicht gefunden")
+    if payload.label is not None:
+        root.label = payload.label
+    if payload.host_display_hint is not None:
+        root.host_display_hint = payload.host_display_hint
+    if payload.exclude_globs is not None:
+        root.exclude_globs_json = json.dumps(payload.exclude_globs, ensure_ascii=False)
+    if payload.enabled is not None:
+        if payload.enabled:
+            _resolved, val_status, val_message = validate_root_is_usable(root.container_path)
+            root.validation_status = val_status
+            root.validation_message = val_message
+            root.last_validated_at = datetime.now(timezone.utc)
+            if val_status == "error":
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, detail=f"Root kann nicht aktiviert werden: {val_message}"
+                )
+        root.enabled = payload.enabled
+    db.commit()
+    db.refresh(root)
+    return root_to_out(root)
+
+
+@router.post("/{root_id}/validate", response_model=RootOut)
+def validate_root(
+    root_id: str, db: Session = Depends(get_db), _admin: User = Depends(require_admin)
+) -> RootOut:
+    root = db.get(Root, root_id)
+    if root is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Root nicht gefunden")
+    _resolved, val_status, val_message = validate_root_is_usable(root.container_path)
+    root.validation_status = val_status
+    root.validation_message = val_message
+    root.last_validated_at = datetime.now(timezone.utc)
+    if val_status == "error" and root.enabled:
+        root.enabled = False
+    db.commit()
+    db.refresh(root)
+    return root_to_out(root)
+
+
+@router.get("/{root_id}/directories", response_model=list[DirectoryEntryOut])
+def browse_directories(
+    root_id: str,
+    relative_path: str = Query(default=""),
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> list[DirectoryEntryOut]:
+    root = db.get(Root, root_id)
+    if root is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Root nicht gefunden")
+    try:
+        resolved_root, val_status, val_message = validate_root_is_usable(root.container_path)
+        if val_status == "error":
+            raise HTTPException(status.HTTP_409_CONFLICT, detail=val_message)
+        target = validate_relative_browse_path(resolved_root, relative_path)
+        entries = iter_dir_safe(target)
+    except PathSafetyError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=f"Verzeichnis nicht lesbar: {exc}") from exc
+    return [
+        DirectoryEntryOut(name=e.name, is_dir=e.is_dir, is_symlink=e.is_symlink)
+        for e in sorted(entries, key=lambda e: (not e.is_dir, e.name.lower()))
+    ]
