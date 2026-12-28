@@ -174,6 +174,8 @@ function DirectoryBrowser({
 function NewRootForm({ onCreated }: { onCreated: () => void }) {
   const [label, setLabel] = useState("");
   const [containerPath, setContainerPath] = useState("/scan/");
+  const [hostHint, setHostHint] = useState("");
+  const [hostHintTouched, setHostHintTouched] = useState(false);
   const [enabled, setEnabled] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -184,9 +186,16 @@ function NewRootForm({ onCreated }: { onCreated: () => void }) {
     setError(null);
     setBusy(true);
     try {
-      await api.post("/roots", { label, container_path: containerPath, enabled });
+      await api.post("/roots", {
+        label,
+        container_path: containerPath,
+        host_display_hint: hostHint.trim() || null,
+        enabled,
+      });
       setLabel("");
       setContainerPath("/scan/");
+      setHostHint("");
+      setHostHintTouched(false);
       onCreated();
     } catch (err) {
       setError(err instanceof ApiError ? String(err.detail) : "Root konnte nicht angelegt werden.");
@@ -195,9 +204,25 @@ function NewRootForm({ onCreated }: { onCreated: () => void }) {
     }
   }
 
+  // Die App sieht nur den Container-Pfad (/scan/...) — welcher echte Pfad auf
+  // dem Unraid-Host (z. B. /mnt/user/Filme) dahinter gemountet ist, legt das
+  // Docker-/Unraid-Template fest und ist der App nicht bekannt/prüfbar (siehe
+  // docs/09). Dieser Vorschlag ist nur eine Orientierungshilfe nach der in
+  // docs/03 genannten Namenskonvention — der Nutzer muss ihn bestätigen/
+  // korrigieren, nichts wird automatisch übernommen.
+  function suggestHostHint(path: string): string {
+    // Nur bei einem echten POSIX "/scan/<name>..."-Pfad (Produktion/Docker)
+    // einen Vorschlag wagen — bei einem anders aufgebauten container_path
+    // (z. B. einem Windows-Pfad in einer lokalen Entwicklungsumgebung) lieber
+    // gar keinen Vorschlag zeigen als einen irreführenden.
+    const match = /^\/scan\/([^/]+)/.exec(path);
+    return match ? `/mnt/user/${match[1]}` : "";
+  }
+
   function pickFromBrowser(path: string, name: string) {
     setContainerPath(path);
     if (!label) setLabel(name);
+    if (!hostHintTouched) setHostHint(suggestHostHint(path));
     setBrowserOpen(false);
   }
 
@@ -214,7 +239,10 @@ function NewRootForm({ onCreated }: { onCreated: () => void }) {
           <input
             id="root-path"
             value={containerPath}
-            onChange={(e) => setContainerPath(e.target.value)}
+            onChange={(e) => {
+              setContainerPath(e.target.value);
+              if (!hostHintTouched) setHostHint(suggestHostHint(e.target.value));
+            }}
             required
             style={{ flex: 1 }}
           />
@@ -224,6 +252,25 @@ function NewRootForm({ onCreated }: { onCreated: () => void }) {
         </div>
       </div>
       {browserOpen && <DirectoryBrowser onPick={pickFromBrowser} onClose={() => setBrowserOpen(false)} />}
+      <div className="field">
+        <label htmlFor="root-host-hint">Echter Pfad auf dem Host (nur Hinweistext, nicht geprüft)</label>
+        <input
+          id="root-host-hint"
+          value={hostHint}
+          onChange={(e) => {
+            setHostHint(e.target.value);
+            setHostHintTouched(true);
+          }}
+          placeholder="z. B. /mnt/user/Filme"
+          style={{ width: "100%" }}
+        />
+        <p className="faint" style={{ marginTop: 4 }}>
+          Die App sieht nur den Container-Pfad oben — welche echte Freigabe auf dem Unraid-Host
+          dahintersteckt, bestimmt dein Docker-/Unraid-Template und kann die App nicht auslesen oder
+          prüfen. Dieses Feld ist nur eine Gedächtnisstütze für dich (vorausgefüllter Vorschlag nach
+          Namenskonvention, bitte kontrollieren/anpassen).
+        </p>
+      </div>
       <div className="field" style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 12 }}>
         <input id="root-enabled" type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
         <label htmlFor="root-enabled" style={{ margin: 0 }}>
@@ -241,6 +288,7 @@ function RootsTable({ roots, canManage, onChanged }: { roots: RootInfo[]; canMan
   const [busyId, setBusyId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editLabel, setEditLabel] = useState("");
+  const [editHostHint, setEditHostHint] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   async function removeRoot(root: RootInfo) {
@@ -288,17 +336,22 @@ function RootsTable({ roots, canManage, onChanged }: { roots: RootInfo[]; canMan
   function startEdit(root: RootInfo) {
     setEditingId(root.id);
     setEditLabel(root.label);
+    setEditHostHint(root.host_display_hint ?? "");
   }
 
-  async function saveLabel(root: RootInfo) {
-    const trimmed = editLabel.trim();
-    if (!trimmed || trimmed === root.label) {
+  async function saveEdit(root: RootInfo) {
+    const trimmedLabel = editLabel.trim();
+    const trimmedHint = editHostHint.trim();
+    const patch: Record<string, unknown> = {};
+    if (trimmedLabel && trimmedLabel !== root.label) patch.label = trimmedLabel;
+    if (trimmedHint !== (root.host_display_hint ?? "")) patch.host_display_hint = trimmedHint || null;
+    if (Object.keys(patch).length === 0) {
       setEditingId(null);
       return;
     }
     setBusyId(root.id);
     try {
-      await api.patch(`/roots/${root.id}`, { label: trimmed });
+      await api.patch(`/roots/${root.id}`, patch);
       onChanged();
       setEditingId(null);
     } finally {
@@ -318,7 +371,8 @@ function RootsTable({ roots, canManage, onChanged }: { roots: RootInfo[]; canMan
         <thead>
           <tr>
             <th>Label</th>
-            <th>Pfad</th>
+            <th>Container-Pfad</th>
+            <th>Host-Pfad (Hinweis)</th>
             <th>Status</th>
             <th>Aktiviert</th>
             {canManage && <th>Aktionen</th>}
@@ -327,45 +381,67 @@ function RootsTable({ roots, canManage, onChanged }: { roots: RootInfo[]; canMan
         <tbody>
           {roots.map((r) => (
             <tr key={r.id}>
-              <td>
-                {editingId === r.id ? (
-                  <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+              {editingId === r.id ? (
+                <>
+                  <td>
                     <input
                       value={editLabel}
                       onChange={(e) => setEditLabel(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") void saveLabel(r);
+                        if (e.key === "Enter") void saveEdit(r);
                         if (e.key === "Escape") setEditingId(null);
                       }}
                       autoFocus
-                      style={{ width: 160 }}
+                      style={{ width: 140 }}
                     />
-                    <button className="btn btn-small" disabled={busyId === r.id} onClick={() => void saveLabel(r)}>
-                      Speichern
-                    </button>
-                    <button className="btn btn-secondary btn-small" onClick={() => setEditingId(null)}>
-                      Abbrechen
-                    </button>
-                  </div>
-                ) : (
-                  <span>
+                  </td>
+                  <td className="path" title={r.container_path}>
+                    {r.container_path}
+                  </td>
+                  <td>
+                    <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                      <input
+                        value={editHostHint}
+                        onChange={(e) => setEditHostHint(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") void saveEdit(r);
+                          if (e.key === "Escape") setEditingId(null);
+                        }}
+                        placeholder="z. B. /mnt/user/Filme"
+                        style={{ width: 160 }}
+                      />
+                      <button className="btn btn-small" disabled={busyId === r.id} onClick={() => void saveEdit(r)}>
+                        Speichern
+                      </button>
+                      <button className="btn btn-secondary btn-small" onClick={() => setEditingId(null)}>
+                        Abbrechen
+                      </button>
+                    </div>
+                  </td>
+                </>
+              ) : (
+                <>
+                  <td>
                     {r.label}
                     {canManage && (
                       <button
                         className="btn btn-secondary btn-small"
                         style={{ marginLeft: 8 }}
                         onClick={() => startEdit(r)}
-                        title="Label umbenennen"
+                        title="Label/Host-Pfad-Hinweis bearbeiten"
                       >
-                        Umbenennen
+                        Bearbeiten
                       </button>
                     )}
-                  </span>
-                )}
-              </td>
-              <td className="path" title={r.container_path}>
-                {r.container_path}
-              </td>
+                  </td>
+                  <td className="path" title={r.container_path}>
+                    {r.container_path}
+                  </td>
+                  <td className="path faint" title={r.host_display_hint ?? ""}>
+                    {r.host_display_hint ?? "—"}
+                  </td>
+                </>
+              )}
               <td>
                 <StatusBadge status={r.validation_status} />
                 {r.validation_message && <div className="faint" style={{ marginTop: 2 }}>{r.validation_message}</div>}

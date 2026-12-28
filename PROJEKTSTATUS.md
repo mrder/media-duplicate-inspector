@@ -522,3 +522,51 @@ Root-Mapping-Assistent sind eigene, noch offene Phase-E-Teilstücke.
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
 | 28.12.2026 | Phase E, Teil 3: Backup/Upgrade/Rollback zu `docs/09_BETRIEB_UPGRADE_BACKUP.md` gebündelt (Backup-Wege, Upgrade-Reihenfolge, Image-Tag-Rollback, vollständige Migrationskette als Referenz) | Dokumentation, gegen tatsächliches Entrypoint-/Dockerfile-Verhalten geprüft (kein `sqlite3`-CLI im Image, `python -m alembic` wie im Entrypoint) | Root-Mapping-Assistent und 10k/100k-Benchmark noch offen |
+
+## Phase E, Teil 4: Root-Mapping-Assistent (28.12.2026)
+
+Letztes der vier Phase-E-Teilstücke. Backend hatte das Feld
+`roots.host_display_hint` ("nur Beschriftung", docs/03 §40) sowie die
+Endpunkte `/roots/discover` (unkonfigurierte Verzeichnisse unter `/scan`
+vorschlagen) und `/roots/browse` (klickbarer Verzeichnis-Browser) bereits
+vollständig — nur die Oberfläche hat das Feld bisher nirgends angezeigt
+oder editierbar gemacht. Kein neuer Endpunkt, keine Migration nötig.
+
+**Warum nicht mehr:** Die App sieht ausschließlich den Container-Pfad
+unter `/scan` — welcher echte Host-Pfad (z. B. `/mnt/user/Filme`)
+dahinter per Docker-/Unraid-Template gemountet ist, kann sie grundsätzlich
+nicht auslesen oder prüfen (kein Host-Zugriff, AGENTS.md Abschnitt 2). Ein
+"Assistent" kann hier ehrlicherweise nur eine Gedächtnisstütze anbieten,
+keine automatische Zuordnung vortäuschen.
+
+**Umsetzung (`frontend/src/pages/ScansPage.tsx`):**
+- `NewRootForm`: neues Feld "Echter Pfad auf dem Host (nur Hinweistext,
+  nicht geprüft)". Beim Tippen eines Container-Pfads oder Auswählen über
+  den Verzeichnis-Browser wird ein **Vorschlag** nach der in docs/03
+  genannten Namenskonvention vorausgefüllt (`/scan/<name>` →
+  `/mnt/user/<name>`) — nur bei einem echten POSIX-`/scan/...`-Pfad, sonst
+  bleibt das Feld leer statt einen irreführenden Vorschlag zu zeigen.
+  Sobald der Nutzer das Feld selbst anfasst, wird nichts mehr automatisch
+  überschrieben. Erläuternder Hinweistext direkt im Formular, dass die App
+  das nicht prüfen kann.
+- `RootsTable`: neue Spalte "Host-Pfad (Hinweis)"; die bisherige
+  Label-Umbenennung wurde zu einer gemeinsamen Bearbeitung von Label **und**
+  Host-Pfad-Hinweis erweitert (ein PATCH mit beiden geänderten Feldern).
+
+**Testnachweise:** `npx tsc --noEmit` + `npm run build` fehlerfrei; Backend
+unverändert (`pytest -q` weiterhin 173/4 skipped, `ruff check app tests`
+clean). **Manueller Browser-E2E** (Scratch-Server `mdi_e11`): Vorschlag
+anfangs fehlerhaft entdeckt — da `MDI_SCAN_BASE` in dieser lokalen
+Windows-Testumgebung selbst ein Windows-Pfad ist, erzeugte die erste
+Fassung der Vorschlagslogik Unsinn (`/mnt/user/C:\...`); korrigiert auf
+ein striktes `/^\/scan\/([^/]+)/`-Muster, das bei einem nicht passenden
+Pfad lieber gar keinen Vorschlag zeigt. Danach bestätigt: manuell
+getippter Pfad `/scan/filme` schlägt korrekt `/mnt/user/filme` vor; über
+"Aktivieren" (Discover-Karte) angelegte Root zeigt zunächst "–", Hinweis
+über "Bearbeiten" auf `/mnt/user/Filme-Freigabe` gesetzt, gespeichert,
+nach vollem Seiten-Reload weiterhin vorhanden (DB-Persistenz bestätigt).
+
+### Entwicklungsprotokoll (Fortsetzung 15)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 28.12.2026 | Phase E, Teil 4: Root-Mapping-Assistent — `host_display_hint` in der Scans-UI sichtbar/editierbar gemacht, Namenskonvention-Vorschlag beim Pfad-Picker | tsc+Build grün, Backend unverändert (173/4 skipped), Browser-E2E (Vorschlag korrigiert nach Windows-Pfad-Fehlversuch, Bearbeiten + Reload-Persistenz bestätigt) | Alle vier Phase-E-Teilstücke aus "alles hintereinander weg" erledigt bis auf den 10k/100k-Benchmark (100k läuft noch) |
