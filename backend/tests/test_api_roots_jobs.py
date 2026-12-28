@@ -202,6 +202,17 @@ def test_full_scan_job_via_api_finds_name_candidate(client, app_env):
     assert "Interstellar" in match["left_relative_path"] or "Interstellar" in match["right_relative_path"]
     evidence_types = {e["type"] for e in match["evidence"]}
     assert "name_score" in evidence_types
+    # Als eigene, sortierbare Spalte denormalisiert (nicht nur im evidence-JSON) —
+    # Wert aus evidence_json und Spalte müssen übereinstimmen.
+    raw_score = next(e["value"] for e in match["evidence"] if e["type"] == "name_score")
+    assert match["name_score"] == raw_score
+    assert isinstance(match["name_score"], int)
+
+    resp = client.get(
+        "/api/v1/matches", params={"method": "name_fuzzy", "sort": "name_score", "sort_direction": "desc"}
+    )
+    assert resp.status_code == 200
+    assert resp.json()["items"][0]["id"] == match["id"]
 
     # Review eines Namens-Kandidaten-Paares (target_type "pair") funktioniert
     # über den bereits vorhandenen generischen Review-Mechanismus.

@@ -52,16 +52,18 @@ function PairReviewForm({ match, onSaved }: { match: MatchEntry; onSaved: () => 
 
 function NameCandidatesCard() {
   const [category, setCategory] = useState("");
+  const [sort, setSort] = useState<"evaluated_at" | "name_score">("evaluated_at");
   const [offset, setOffset] = useState(0);
   const [compareIds, setCompareIds] = useState<string[] | null>(null);
   const queryClient = useQueryClient();
 
   const matchesQuery = useQuery({
-    queryKey: ["name-matches", category, offset],
+    queryKey: ["name-matches", category, sort, offset],
     queryFn: () =>
       api.get<MatchesPageData>("/matches", {
         method: "name_fuzzy",
         category: category || undefined,
+        sort,
         sort_direction: "desc",
         limit: PAGE_SIZE,
         offset,
@@ -75,9 +77,11 @@ function NameCandidatesCard() {
     <div className="card" style={{ marginTop: 20 }}>
       <p className="section-title">Kandidaten (Namensähnlichkeit)</p>
       <p className="faint" style={{ marginTop: -6, marginBottom: 10 }}>
-        Keine exakten Duplikate — nur ähnliche Namen (und, wo vorhanden, Jahr/Dauer) als Hinweis. Kein einzelner
-        "Übereinstimmungs-Prozentwert": jede Achse wird getrennt ausgewiesen. Gruppen werden hier bewusst nicht
-        gebildet, jedes Paar ist ein eigener Beleg.
+        Keine exakten Duplikate — nur ähnliche Namen (und, wo vorhanden, Jahr/Dauer) als Hinweis. Die
+        Namensähnlichkeit wird als eigener Prozentwert angezeigt, bleibt aber ein Hinweis unter mehreren: Jahr und
+        Dauer werden separat ausgewiesen, nie zu einer einzigen Gesamtwertung verrechnet, und nie automatisch als
+        Beweis oder zur automatischen Gruppierung/Löschung verwendet — das entscheidest du pro Paar selbst.
+        Gruppen werden hier bewusst nicht gebildet, jedes Paar ist ein eigener Beleg.
       </p>
       <div className="toolbar" style={{ marginBottom: 10 }}>
         <div className="field" style={{ marginBottom: 0 }}>
@@ -97,6 +101,20 @@ function NameCandidatesCard() {
             <option value="name_conflict">Konflikt</option>
           </select>
         </div>
+        <div className="field" style={{ marginBottom: 0 }}>
+          <label htmlFor="cand-sort">Sortierung</label>
+          <select
+            id="cand-sort"
+            value={sort}
+            onChange={(e) => {
+              setSort(e.target.value as "evaluated_at" | "name_score");
+              setOffset(0);
+            }}
+          >
+            <option value="evaluated_at">Zuletzt bewertet</option>
+            <option value="name_score">Namensähnlichkeit (% absteigend)</option>
+          </select>
+        </div>
       </div>
 
       {matchesQuery.error && <ErrorBanner error={matchesQuery.error} />}
@@ -113,7 +131,10 @@ function NameCandidatesCard() {
                 <th>Datei A</th>
                 <th>Datei B</th>
                 <th>Kategorie</th>
-                <th>Belege</th>
+                <th title="Nur ein Hinweis unter mehreren, kein Beweis und keine Gesamtwertung">
+                  Namensähnlichkeit
+                </th>
+                <th>Weitere Belege</th>
                 <th></th>
               </tr>
             </thead>
@@ -132,8 +153,12 @@ function NameCandidatesCard() {
                         {CATEGORY_LABELS[m.category] ?? m.category}
                       </span>
                     </td>
+                    <td>{m.name_score !== null ? `${m.name_score} %` : "–"}</td>
                     <td className="faint">
-                      {m.evidence.map((e) => `${EVIDENCE_LABELS[e.type] ?? e.type}: ${e.value}`).join(" · ")}
+                      {m.evidence
+                        .filter((e) => e.type !== "name_score")
+                        .map((e) => `${EVIDENCE_LABELS[e.type] ?? e.type}: ${e.value}`)
+                        .join(" · ")}
                       {m.conflicts.length > 0 && (
                         <span style={{ marginLeft: 6 }}>
                           {m.conflicts.map((c) => `⚠ ${c.type}`).join(", ")}
@@ -150,7 +175,7 @@ function NameCandidatesCard() {
                     </td>
                   </tr>
                   <tr>
-                    <td colSpan={5} style={{ paddingTop: 0 }}>
+                    <td colSpan={6} style={{ paddingTop: 0 }}>
                       <PairReviewForm
                         match={m}
                         onSaved={() => void queryClient.invalidateQueries({ queryKey: ["name-matches"] })}

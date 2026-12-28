@@ -683,6 +683,7 @@ def _match_names(session_local, job_id: str) -> None:
                             category=result.category,
                             evidence_json=json.dumps(evidence, ensure_ascii=False),
                             conflicts_json=json.dumps(result.conflicts, ensure_ascii=False),
+                            name_score=result.name_score,
                         )
                     )
                     existing_pairs.add((left_id, right_id))

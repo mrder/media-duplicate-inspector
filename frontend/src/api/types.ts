@@ -162,6 +162,7 @@ export interface MatchEntry {
   conflicts: Evidence[];
   evaluated_at: string;
   stale: boolean;
+  name_score: number | null;
 }
 
 export interface MatchesPageData {

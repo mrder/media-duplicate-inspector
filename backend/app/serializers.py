@@ -140,6 +140,7 @@ def match_to_out(db: Session, m, file_summaries: dict[str, tuple[str, str]] | No
         conflicts=json.loads(m.conflicts_json or "[]"),
         evaluated_at=m.evaluated_at,
         stale=m.stale,
+        name_score=m.name_score,
     )
 
 

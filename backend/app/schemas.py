@@ -197,6 +197,7 @@ class MatchOut(BaseModel):
     conflicts: list[dict]
     evaluated_at: datetime
     stale: bool
+    name_score: int | None = None
 
 
 class GroupMemberOut(BaseModel):

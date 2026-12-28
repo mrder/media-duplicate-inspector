@@ -255,6 +255,10 @@ class MatchRecord(Base):
     conflicts_json: Mapped[str] = mapped_column(Text, default="[]")
     evaluated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     stale: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Denormalisiert aus evidence_json (dort weiterhin die Quelle der Wahrheit), nur für
+    # method="name_fuzzy" gesetzt — erlaubt serverseitiges Sortieren/Filtern nach der
+    # Namensähnlichkeit (0-100), ohne das JSON-Feld bei jeder Abfrage parsen zu müssen.
+    name_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class Review(Base):
