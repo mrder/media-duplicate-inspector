@@ -246,12 +246,25 @@ class ComparisonRequest(BaseModel):
     file_ids: list[str] = Field(min_length=2, max_length=6)
     reference_file_id: str | None = None
     chosen_keep_file_ids: list[str] = Field(default_factory=list)
+    quality_profile: str = "default"
+
+
+class CriterionResultOut(BaseModel):
+    criterion_key: str
+    label: str
+    value_display: str
+    verdict: str
 
 
 class ComparisonFileOut(BaseModel):
     file: FileOut
     is_reference: bool
     evidence_vs_reference: list[dict]
+    match_category: str | None = None
+    match_conflicts: list[dict] = Field(default_factory=list)
+    match_evaluated_at: datetime | None = None
+    match_stale: bool = False
+    quality_results: list[CriterionResultOut] = Field(default_factory=list)
 
 
 class ComparisonOut(BaseModel):
@@ -259,6 +272,13 @@ class ComparisonOut(BaseModel):
     logical_total_bytes: int
     hypothetical_saving_bytes: int | None
     stale: bool
+    quality_profile: str
+
+
+class QualityProfileOut(BaseModel):
+    id: str
+    label: str
+    description: str
 
 
 class DashboardOut(BaseModel):

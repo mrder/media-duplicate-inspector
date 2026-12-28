@@ -1,19 +1,50 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
-import type { ComparisonResult, FileEntry } from "../api/types";
+import type { ComparisonResult, FileEntry, MediaInfo, QualityProfile } from "../api/types";
 import { ErrorBanner, LoadingState } from "./Feedback";
 import { formatBytes, formatDateTime } from "../utils/format";
+import { CATEGORY_LABELS, EVIDENCE_LABELS, VERDICT_LABELS, VERDICT_MARKERS } from "../utils/evidenceLabels";
 
 interface Props {
   fileIds: string[];
   onClose: () => void;
 }
 
+type ComparisonFileEntry = ComparisonResult["files"][number];
+
+type Row = {
+  label: string;
+  render: (f: FileEntry, cf: ComparisonFileEntry) => ReactNode;
+  alwaysShow?: boolean;
+};
+
+const FAINT = (text: string) => <span className="faint">{text}</span>;
+
+function mediaCell(
+  f: FileEntry,
+  kinds: Array<MediaInfo["kind"]>,
+  extract: (m: MediaInfo) => ReactNode,
+): ReactNode {
+  const m = f.media;
+  if (!m) return FAINT("Nicht analysiert");
+  if (m.status === "error") return FAINT(`Fehler: ${m.error_message ?? "unbekannt"}`);
+  if (m.status === "unsupported") return FAINT("Nicht auswertbar");
+  if (!kinds.includes(m.kind)) return FAINT("nicht zutreffend");
+  const value = extract(m);
+  return value === null || value === undefined || value === "" ? FAINT("—") : value;
+}
+
 export default function CompareMatrix({ fileIds, onClose }: Props) {
   const [referenceId, setReferenceId] = useState<string>(fileIds[0]);
   const [hideIdentical, setHideIdentical] = useState(false);
   const [keepIds, setKeepIds] = useState<string[]>([]);
+  const [qualityProfile, setQualityProfile] = useState("default");
+
+  const profilesQuery = useQuery({
+    queryKey: ["quality-profiles"],
+    queryFn: () => api.get<QualityProfile[]>("/comparisons/quality-profiles"),
+  });
 
   const mutation = useMutation({
     mutationFn: () =>
@@ -21,6 +52,7 @@ export default function CompareMatrix({ fileIds, onClose }: Props) {
         file_ids: fileIds,
         reference_file_id: referenceId,
         chosen_keep_file_ids: keepIds,
+        quality_profile: qualityProfile,
       }),
   });
 
@@ -30,9 +62,10 @@ export default function CompareMatrix({ fileIds, onClose }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function recompute(nextReference = referenceId, nextKeep = keepIds) {
+  function recompute(nextReference = referenceId, nextKeep = keepIds, nextProfile = qualityProfile) {
     setReferenceId(nextReference);
     setKeepIds(nextKeep);
+    setQualityProfile(nextProfile);
     mutation.mutate();
   }
 
@@ -43,28 +76,182 @@ export default function CompareMatrix({ fileIds, onClose }: Props) {
 
   const result = mutation.data;
 
-  const rows: { label: string; render: (f: FileEntry, isRef: boolean, idx: number) => ReactNode }[] = [
-    { label: "Pfad", render: (f) => <span className="path">{f.relative_path}</span> },
-    { label: "Root", render: (f) => f.root_label },
-    { label: "Größe", render: (f) => formatBytes(f.size_bytes) },
-    { label: "Medienart", render: (f) => f.media_type },
-    { label: "Vollhash", render: (f) => <span className="path">{f.full_hash ?? "—"}</span> },
-    { label: "Zustand", render: (f) => f.state },
-    { label: "Zuletzt gesehen", render: (f) => formatDateTime(f.last_seen_at) },
+  const sections: { title: string; rows: Row[] }[] = [
     {
-      label: "Behalten (hypothetisch)",
-      render: (f) => (
-        <label style={{ display: "flex", alignItems: "center", gap: 6, margin: 0 }}>
-          <input type="checkbox" checked={keepIds.includes(f.id)} onChange={() => toggleKeep(f.id)} />
-          Behalten
-        </label>
-      ),
+      title: "Identität",
+      rows: [
+        {
+          label: "Titel (erkannt)",
+          render: (f) =>
+            f.media?.title_guess
+              ? `${f.media.title_guess}${f.media.year_guess ? ` (${f.media.year_guess})` : ""} — unbestätigt`
+              : FAINT("—"),
+        },
+        {
+          label: "Edition (Hinweis)",
+          render: (f) => f.media?.edition_raw ?? FAINT("—"),
+        },
+        {
+          label: "Staffel/Episode",
+          render: (f) =>
+            f.media?.season !== null && f.media?.season !== undefined && f.media?.episode !== null && f.media?.episode !== undefined
+              ? `S${String(f.media.season).padStart(2, "0")}E${String(f.media.episode).padStart(2, "0")}${f.media.is_special ? " (Special)" : ""}`
+              : FAINT("—"),
+        },
+        { label: "Provider-ID", render: () => FAINT("noch nicht verfügbar (Phase C)") },
+      ],
+    },
+    {
+      title: "Speicher",
+      rows: [
+        { label: "Pfad", render: (f) => <span className="path">{f.relative_path}</span> },
+        { label: "Root", render: (f) => f.root_label },
+        { label: "Größe", render: (f) => formatBytes(f.size_bytes) },
+        { label: "Belegte Bytes", render: () => FAINT("nicht verfügbar (abhängig vom Dateisystem)") },
+        { label: "Vollhash", render: (f) => <span className="path">{f.full_hash ?? "—"}</span> },
+        { label: "Zustand", render: (f) => f.state },
+        { label: "Zuletzt gesehen", render: (f) => formatDateTime(f.last_seen_at) },
+      ],
+    },
+    {
+      title: "Technische Eigenschaften",
+      rows: [
+        { label: "Medienart", render: (f) => f.media_type },
+        { label: "Auflösung", render: (f) => mediaCell(f, ["video", "image"], (m) => (m.width && m.height ? `${m.width}×${m.height}` : null)) },
+        { label: "Bildrate", render: (f) => mediaCell(f, ["video"], (m) => (m.fps_num && m.fps_den ? `${(m.fps_num / m.fps_den).toFixed(2)} fps` : null)) },
+        { label: "Video-Codec", render: (f) => mediaCell(f, ["video"], (m) => m.video_codec) },
+        { label: "Container", render: (f) => mediaCell(f, ["video"], (m) => m.container) },
+        { label: "Bitrate", render: (f) => mediaCell(f, ["video", "audio"], (m) => (m.bitrate_bps ? `${(m.bitrate_bps / 1000).toFixed(0)} kbps` : null)) },
+        { label: "HDR", render: (f) => mediaCell(f, ["video"], (m) => m.hdr_hint ?? "sdr") },
+        { label: "Bittiefe", render: (f) => mediaCell(f, ["video", "audio"], (m) => (m.bit_depth ? `${m.bit_depth} bit` : null)) },
+        { label: "Audio-Codec", render: (f) => mediaCell(f, ["video", "audio"], (m) => m.audio_codec) },
+        { label: "Audio-Kanäle", render: (f) => mediaCell(f, ["video", "audio"], (m) => m.audio_channels?.toString() ?? null) },
+        { label: "Tonsprachen", render: (f) => mediaCell(f, ["video"], (m) => (m.audio_languages.length ? m.audio_languages.join(", ") : "keine erkannt")) },
+        { label: "Untertitel", render: (f) => mediaCell(f, ["video"], (m) => (m.subtitle_languages.length ? m.subtitle_languages.join(", ") : "keine")) },
+        { label: "Dauer", render: (f) => mediaCell(f, ["video", "audio"], (m) => (m.duration_ms ? `${(m.duration_ms / 60000).toFixed(1)} min` : null)) },
+        { label: "Bildformat", render: (f) => mediaCell(f, ["image"], (m) => m.image_format) },
+        { label: "Transparenz", render: (f) => mediaCell(f, ["image"], (m) => (m.has_alpha === null ? null : m.has_alpha ? "ja" : "nein")) },
+        { label: "Animiert", render: (f) => mediaCell(f, ["image"], (m) => (m.is_animated === null ? null : m.is_animated ? "ja" : "nein")) },
+        { label: "EXIF-Aufnahmedatum", render: (f) => mediaCell(f, ["image"], (m) => (m.exif_taken_at ? formatDateTime(m.exif_taken_at) : null)) },
+        { label: "Abtastrate", render: (f) => mediaCell(f, ["audio"], (m) => (m.sample_rate_hz ? `${m.sample_rate_hz} Hz` : null)) },
+        { label: "Verlustfrei", render: (f) => mediaCell(f, ["audio"], (m) => (m.lossless === null ? null : m.lossless ? "ja" : "nein")) },
+      ],
+    },
+    {
+      title: "Metadatenquellen",
+      rows: [
+        { label: "Quelle (technische Metadaten)", render: (f) => (f.media ? (f.media.source === "ffprobe" ? "ffprobe" : "Pillow (Bild)") : FAINT("—")) },
+        {
+          label: "Quelle (Titel-/Jahreserkennung)",
+          render: (f) =>
+            f.media?.title_guess_source === "parent_folder"
+              ? "Ordnername"
+              : f.media?.title_guess_source === "filename"
+                ? "Dateiname"
+                : FAINT("—"),
+        },
+        { label: "Jellyfin/externe Anbieter", render: () => FAINT("noch nicht verfügbar (Phase C)") },
+      ],
+    },
+    {
+      title: "Evidenz",
+      rows: [
+        {
+          label: "Kategorie",
+          alwaysShow: true,
+          render: (_f, cf) =>
+            cf.is_reference ? (
+              FAINT("Referenz")
+            ) : cf.match_category ? (
+              <span className={`badge ${cf.match_category === "name_conflict" ? "warn" : ""}`}>
+                {CATEGORY_LABELS[cf.match_category] ?? cf.match_category}
+              </span>
+            ) : (
+              FAINT("Kein direkter Treffer indiziert")
+            ),
+        },
+        {
+          label: "Einzelbelege",
+          alwaysShow: true,
+          render: (_f, cf) =>
+            cf.is_reference
+              ? FAINT("Referenz")
+              : cf.evidence_vs_reference.length === 0
+                ? FAINT("—")
+                : cf.evidence_vs_reference.map((e, i) => (
+                    <div key={i} className="faint">
+                      {EVIDENCE_LABELS[e.type] ?? e.type}: {String(e.value ?? e.relation ?? "")}
+                    </div>
+                  )),
+        },
+        {
+          label: "Konflikte",
+          alwaysShow: true,
+          render: (_f, cf) =>
+            cf.match_conflicts.length === 0
+              ? FAINT("keine")
+              : cf.match_conflicts.map((c, i) => (
+                  <div key={i} className="badge warn" style={{ marginBottom: 2 }}>
+                    ⚠ {c.type}
+                  </div>
+                )),
+        },
+        {
+          label: "Zuletzt bewertet",
+          render: (_f, cf) => (
+            <>
+              {cf.match_evaluated_at ? formatDateTime(cf.match_evaluated_at) : FAINT("—")}
+              {cf.match_stale && <span className="badge warn" style={{ marginLeft: 6 }}>veraltet</span>}
+            </>
+          ),
+        },
+      ],
+    },
+    {
+      title: "Bewertung",
+      rows: [
+        {
+          label: "Qualitätsbewertung",
+          alwaysShow: true,
+          render: (_f, cf) => {
+            if (cf.quality_results.length === 0) return FAINT("Keine gemeinsamen technischen Kriterien");
+            const counts = cf.quality_results.reduce<Record<string, number>>((acc, r) => {
+              acc[r.verdict] = (acc[r.verdict] ?? 0) + 1;
+              return acc;
+            }, {});
+            return (
+              <>
+                <div className="faint" style={{ marginBottom: 4 }}>
+                  {counts.vorteil ?? 0} Vorteile · {counts.nachteil ?? 0} Nachteile · {counts.hinweis ?? 0} Hinweise ·{" "}
+                  {counts.nicht_vergleichbar ?? 0} nicht vergleichbar
+                </div>
+                {cf.quality_results.map((r) => (
+                  <div key={r.criterion_key}>
+                    {VERDICT_MARKERS[r.verdict] ?? "•"} {r.label}: {r.value_display}{" "}
+                    <span className="faint">({VERDICT_LABELS[r.verdict] ?? r.verdict})</span>
+                  </div>
+                ))}
+              </>
+            );
+          },
+        },
+        {
+          label: "Behalten (hypothetisch)",
+          alwaysShow: true,
+          render: (f) => (
+            <label style={{ display: "flex", alignItems: "center", gap: 6, margin: 0 }}>
+              <input type="checkbox" checked={keepIds.includes(f.id)} onChange={() => toggleKeep(f.id)} />
+              Behalten
+            </label>
+          ),
+        },
+      ],
     },
   ];
 
-  function rowIsIdentical(renderFn: (f: FileEntry, isRef: boolean, idx: number) => ReactNode): boolean {
+  function rowIsIdentical(row: Row): boolean {
     if (!result) return false;
-    const values = result.files.map((cf, idx) => renderFn(cf.file, cf.is_reference, idx));
+    const values = result.files.map((cf) => row.render(cf.file, cf));
     return values.every((v) => JSON.stringify(v) === JSON.stringify(values[0]));
   }
 
@@ -93,11 +280,30 @@ export default function CompareMatrix({ fileIds, onClose }: Props) {
             ))}
           </select>
         </div>
+        <div className="field" style={{ marginBottom: 0 }}>
+          <label htmlFor="quality-profile-select">Behaltensprofil</label>
+          <select
+            id="quality-profile-select"
+            value={qualityProfile}
+            onChange={(e) => recompute(referenceId, keepIds, e.target.value)}
+          >
+            {(profilesQuery.data ?? []).map((p) => (
+              <option key={p.id} value={p.id} title={p.description}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </div>
         <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
           <input type="checkbox" checked={hideIdentical} onChange={(e) => setHideIdentical(e.target.checked)} />
           Nur Unterschiede
         </label>
       </div>
+      {profilesQuery.data && (
+        <p className="faint" style={{ marginTop: -4 }}>
+          {profilesQuery.data.find((p) => p.id === qualityProfile)?.description}
+        </p>
+      )}
 
       {mutation.isPending && <LoadingState label="Vergleich wird berechnet…" />}
       {mutation.isError && <ErrorBanner error={mutation.error} />}
@@ -117,38 +323,32 @@ export default function CompareMatrix({ fileIds, onClose }: Props) {
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => {
-                const identical = rowIsIdentical(row.render);
-                if (hideIdentical && identical) return null;
+              {sections.map((section) => {
+                const visibleRows = section.rows.filter((row) => row.alwaysShow || !hideIdentical || !rowIsIdentical(row));
+                if (visibleRows.length === 0) return null;
                 return (
-                  <tr key={row.label}>
-                    <th className="row-label">{row.label}</th>
-                    {result.files.map((cf, idx) => (
-                      <td key={cf.file.id} className={!identical ? "diff" : undefined}>
-                        {row.render(cf.file, cf.is_reference, idx)}
-                      </td>
-                    ))}
-                  </tr>
+                  <Fragment key={section.title}>
+                    <tr>
+                      <th className="row-label" colSpan={result.files.length + 1} style={{ textAlign: "left" }}>
+                        {section.title}
+                      </th>
+                    </tr>
+                    {visibleRows.map((row) => {
+                      const identical = rowIsIdentical(row);
+                      return (
+                        <tr key={row.label}>
+                          <th className="row-label">{row.label}</th>
+                          {result.files.map((cf) => (
+                            <td key={cf.file.id} className={!identical ? "diff" : undefined}>
+                              {row.render(cf.file, cf)}
+                            </td>
+                          ))}
+                        </tr>
+                      );
+                    })}
+                  </Fragment>
                 );
               })}
-              <tr>
-                <th className="row-label">Belege zur Referenz</th>
-                {result.files.map((cf) => (
-                  <td key={cf.file.id}>
-                    {cf.is_reference ? (
-                      <span className="faint">Referenz</span>
-                    ) : cf.evidence_vs_reference.length === 0 ? (
-                      <span className="faint">Kein direkter Treffer indiziert</span>
-                    ) : (
-                      cf.evidence_vs_reference.map((ev, i) => (
-                        <div key={i} className="faint">
-                          {ev.type}: {ev.relation}
-                        </div>
-                      ))
-                    )}
-                  </td>
-                ))}
-              </tr>
             </tbody>
           </table>
         </div>

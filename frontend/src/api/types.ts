@@ -201,10 +201,22 @@ export interface GroupDetail extends GroupEntry {
   review: ReviewInfo | null;
 }
 
+export interface CriterionResult {
+  criterion_key: string;
+  label: string;
+  value_display: string;
+  verdict: "vorteil" | "nachteil" | "hinweis" | "nicht_vergleichbar" | "gleich";
+}
+
 export interface ComparisonFile {
   file: FileEntry;
   is_reference: boolean;
   evidence_vs_reference: Evidence[];
+  match_category: string | null;
+  match_conflicts: Evidence[];
+  match_evaluated_at: string | null;
+  match_stale: boolean;
+  quality_results: CriterionResult[];
 }
 
 export interface ComparisonResult {
@@ -212,6 +224,13 @@ export interface ComparisonResult {
   logical_total_bytes: number;
   hypothetical_saving_bytes: number | null;
   stale: boolean;
+  quality_profile: string;
+}
+
+export interface QualityProfile {
+  id: string;
+  label: string;
+  description: string;
 }
 
 export interface DashboardInfo {

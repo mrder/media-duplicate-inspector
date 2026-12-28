@@ -5,22 +5,9 @@ import type { GroupDetail, GroupEntry, GroupsPage, MatchEntry, MatchesPageData }
 import { EmptyState, ErrorBanner, LoadingState, StatusBadge } from "../components/Feedback";
 import CompareMatrix from "../components/CompareMatrix";
 import { formatBytes } from "../utils/format";
+import { CATEGORY_LABELS, EVIDENCE_LABELS } from "../utils/evidenceLabels";
 
 const PAGE_SIZE = 20;
-
-const CATEGORY_LABELS: Record<string, string> = {
-  name_strong: "Starker Namenshinweis",
-  name_candidate: "Kandidat",
-  name_hint: "Nur Namenshinweis",
-  name_conflict: "Konflikt",
-};
-
-const EVIDENCE_LABELS: Record<string, string> = {
-  name_score: "Namensähnlichkeit",
-  year_match: "Jahr-Abgleich",
-  duration_match: "Dauer-Abgleich",
-  evidence_coverage: "Belegabdeckung",
-};
 
 function PairReviewForm({ match, onSaved }: { match: MatchEntry; onSaved: () => void }) {
   const [status, setStatus] = useState("open");

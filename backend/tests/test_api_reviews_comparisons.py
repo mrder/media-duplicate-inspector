@@ -127,3 +127,93 @@ def test_comparisons_rejects_unknown_file_id(client, app_env):
         headers=headers,
     )
     assert resp.status_code == 404
+
+
+def test_comparisons_includes_match_category_from_exact_duplicate(client, app_env):
+    setup_admin(client)
+    headers = _csrf_headers(client)
+    _group_id, file_a, file_b = _seed_duplicate_group(app_env)
+
+    resp = client.post(
+        "/api/v1/comparisons",
+        json={"file_ids": [file_a, file_b], "reference_file_id": file_a},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    other = next(f for f in body["files"] if not f["is_reference"])
+    assert other["match_category"] == "exact_duplicate"
+    assert other["match_evaluated_at"] is not None
+    assert body["quality_profile"] == "default"
+
+
+def test_comparisons_rejects_unknown_quality_profile(client, app_env):
+    setup_admin(client)
+    headers = _csrf_headers(client)
+    _group_id, file_a, file_b = _seed_duplicate_group(app_env)
+
+    resp = client.post(
+        "/api/v1/comparisons",
+        json={"file_ids": [file_a, file_b], "quality_profile": "does-not-exist"},
+        headers=headers,
+    )
+    assert resp.status_code == 400
+
+
+def test_quality_profiles_endpoint_lists_all_profiles(client):
+    setup_admin(client)
+    resp = client.get("/api/v1/comparisons/quality-profiles")
+    assert resp.status_code == 200, resp.text
+    ids = {p["id"] for p in resp.json()}
+    assert ids == {"default", "technisch_maximal", "speicher_sparen", "kompatible_wiedergabe", "original_verlustfrei"}
+
+
+def test_comparisons_with_quality_profile_shows_resolution_advantage(client, app_env):
+    setup_admin(client)
+    headers = _csrf_headers(client)
+    _group_id, file_a, file_b = _seed_duplicate_group(app_env)
+
+    from app.db import get_sessionmaker
+    from app.models import Media
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        db.add(
+            Media(
+                file_id=file_a,
+                kind="video",
+                width=1920,
+                height=1080,
+                source="ffprobe",
+                algorithm_version="v1",
+                input_signature="sig-a",
+                status="ok",
+            )
+        )
+        db.add(
+            Media(
+                file_id=file_b,
+                kind="video",
+                width=640,
+                height=360,
+                source="ffprobe",
+                algorithm_version="v1",
+                input_signature="sig-b",
+                status="ok",
+            )
+        )
+        db.commit()
+
+    resp = client.post(
+        "/api/v1/comparisons",
+        json={"file_ids": [file_a, file_b], "reference_file_id": file_a, "quality_profile": "technisch_maximal"},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    ref_file = next(f for f in body["files"] if f["is_reference"])
+    other_file = next(f for f in body["files"] if not f["is_reference"])
+    ref_res = next(r for r in ref_file["quality_results"] if r["criterion_key"] == "resolution")
+    other_res = next(r for r in other_file["quality_results"] if r["criterion_key"] == "resolution")
+    assert ref_res["verdict"] == "vorteil"
+    assert other_res["verdict"] == "nachteil"
