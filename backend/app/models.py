@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from sqlalchemy import (
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -163,6 +164,39 @@ class Media(Base):
     episode_is_absolute: Mapped[bool | None] = mapped_column(Boolean)
     is_special: Mapped[bool | None] = mapped_column(Boolean)
     name_parse_version: Mapped[str | None] = mapped_column(String(16))
+
+
+class Fingerprint(Base):
+    """Perzeptuelle Fingerprints einer Datei (Phase D). 1:1 zu File, analog Media."""
+
+    __tablename__ = "fingerprints"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    file_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("files.id", ondelete="CASCADE"), unique=True, nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # video|image|audio
+
+    # Bild (und je ein Frame bei Video, siehe frame_hashes_json)
+    phash_hex: Mapped[str | None] = mapped_column(String(16))
+
+    # Video: Liste aus {"t_ms": int, "phash_hex": str} für die ausgewerteten
+    # Sample-Frames; sampled_frame_count/sampled_duration_ms rein zur
+    # Transparenz im UI (Sampling-Parameter sichtbar machen, docs/02 §4).
+    frame_hashes_json: Mapped[str | None] = mapped_column(Text)
+    sampled_frame_count: Mapped[int | None] = mapped_column(Integer)
+    sampled_duration_ms: Mapped[int | None] = mapped_column(Integer)
+
+    # Audio: rohe Chromaprint-Werte (Liste 32-Bit-Ints als JSON) + die von
+    # fpcalc tatsächlich analysierte Länge (kann kürzer als duration_ms sein).
+    chroma_raw_json: Mapped[str | None] = mapped_column(Text)
+    chroma_duration_s: Mapped[float | None] = mapped_column(Float)
+
+    algorithm_version: Mapped[str] = mapped_column(String(16), nullable=False)
+    input_signature: Mapped[str] = mapped_column(String(128), nullable=False)
+    extracted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    status: Mapped[str] = mapped_column(String(16), default="ok")  # ok|error|unsupported
+    error_message: Mapped[str | None] = mapped_column(Text)
 
 
 class Job(Base):

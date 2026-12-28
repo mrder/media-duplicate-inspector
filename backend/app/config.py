@@ -53,6 +53,17 @@ class ScanLimits:
     name_strong_min_score: int = 90
     name_match_top_k: int = 5
     name_match_max_pairs: int = 20_000
+    fingerprint_video_frame_count: int = 10
+    fingerprint_min_frame_stddev: float = 4.0
+    fingerprint_frame_timeout_seconds: int = 20
+    fpcalc_timeout_seconds: int = 30
+    fpcalc_max_length_seconds: int = 120
+    fingerprint_image_min_score: int = 85
+    fingerprint_video_min_score: int = 80
+    fingerprint_video_min_matched_frames: int = 4
+    fingerprint_audio_min_score: int = 85
+    fingerprint_match_top_k: int = 5
+    fingerprint_match_max_pairs: int = 20_000
     default_exclude_globs: list[str] = field(
         default_factory=lambda: [
             "**/appdata/**",
@@ -158,6 +169,24 @@ def get_settings() -> Settings:
             name_strong_min_score=int(scan_cfg.get("name_strong_min_score", 90)),
             name_match_top_k=int(scan_cfg.get("name_match_top_k", 5)),
             name_match_max_pairs=int(scan_cfg.get("name_match_max_pairs", 20_000)),
+            fingerprint_video_frame_count=int(scan_cfg.get("fingerprint_video_frame_count", 10)),
+            fingerprint_min_frame_stddev=float(scan_cfg.get("fingerprint_min_frame_stddev", 4.0)),
+            fingerprint_frame_timeout_seconds=_env_int(
+                "MDI_FINGERPRINT_FRAME_TIMEOUT_SECONDS",
+                int(scan_cfg.get("fingerprint_frame_timeout_seconds", 20)),
+            ),
+            fpcalc_timeout_seconds=_env_int(
+                "MDI_FPCALC_TIMEOUT_SECONDS", int(scan_cfg.get("fpcalc_timeout_seconds", 30))
+            ),
+            fpcalc_max_length_seconds=int(scan_cfg.get("fpcalc_max_length_seconds", 120)),
+            fingerprint_image_min_score=int(scan_cfg.get("fingerprint_image_min_score", 85)),
+            fingerprint_video_min_score=int(scan_cfg.get("fingerprint_video_min_score", 80)),
+            fingerprint_video_min_matched_frames=int(
+                scan_cfg.get("fingerprint_video_min_matched_frames", 4)
+            ),
+            fingerprint_audio_min_score=int(scan_cfg.get("fingerprint_audio_min_score", 85)),
+            fingerprint_match_top_k=int(scan_cfg.get("fingerprint_match_top_k", 5)),
+            fingerprint_match_max_pairs=int(scan_cfg.get("fingerprint_match_max_pairs", 20_000)),
             default_exclude_globs=list(
                 scan_cfg.get(
                     "exclude_globs",

@@ -35,6 +35,8 @@ Alle Phasen sind geplant. Funktionsumfang stufenweise liefern, jeder Meilenstein
 
 **Abnahme:** Synthetisches Testbild in JPEG/PNG/Resize und generierte Video-/Audio-Reencodes ergeben ähnliche Inhaltsbelege bei nicht-identischen Hashes; unterschiedliche Inhalte nicht als 100 %; gemeinsamer Intro-Clip nicht als Volltreffer. Decoderfehler, riesiges Bild, bösartige Datei, Timeout bleiben kontrolliert.
 
+**Umgesetzt 28.12.2026 (siehe PROJEKTSTATUS.md):** Eigenes Opt-in-Profil "fingerprint" mit Mehrband-Index für Bild/Video (pHash) und Sliding-Window für Audio (Chromaprint), Mindest-Score und Kandidatenbegrenzung je Verfahren, Ergebnis immer als Hinweis mit Score/Sampling-Parametern, nie als Beweis — per Browser-E2E bestätigt. Noch offen/bewusst nicht Teil dieser Umsetzung: Zeitversatzsuche bei Video, Crop-/Rotationstoleranz bei Bildern, persistenter Index, sowie die ergänzenden Bild-/Audioqualitätsindikatoren (Schärfe/Belichtung/LUFS) aus diesem Abschnitt.
+
 ## Phase E — Produktisierung und Langzeitbetrieb
 - Zeitplanung/Ausschlussfenster, Indexwartung, Cache-/Joblog-Limits, Benachrichtigung nur optional.
 - E2E-Test Browser, Performance-/Memory-Tests und Benchmarks mit Dateianzahlen 10k/100k; 1 Mio. synthetische Inventarzeilen optional. Metriken und Limits dokumentieren statt unbelegte Performanceversprechen.

@@ -6,7 +6,7 @@ Stand: 27.12.2026 · initialer Entwicklungsauftrag
 - [x] A — Grundgerüst, Auth, Root-Scan, exakte Treffer, UI, CSV (implementiert, automatisiert und manuell getestet; Docker-Build + Unraid-Installation erfolgreich auf echtem Host durchgeführt, siehe unten)
 - [x] B — Fuzzy-Namen, Metadaten, technische Qualitätsmerkmale (Slices 1–4 umgesetzt, siehe unten)
 - [ ] C — Jellyfin und weitere optionale Metadaten-Connectoren
-- [ ] D — Bild-, Video- und Audio-Fingerprints
+- [x] D — Bild-, Video- und Audio-Fingerprints (perzeptuelle Ähnlichkeitssuche ohne Namenshinweis umgesetzt, siehe unten; zusätzliche Bild-/Audioqualitätsindikatoren wie Schärfe/Belichtung/LUFS bewusst noch nicht Teil davon)
 - [ ] E — Produktisierung, Planung, Benchmarks, Unraid-Deployment
 
 ## Noch zu klären (erst zur Installation)
@@ -323,3 +323,38 @@ Nutzer: "wir könnten beim scannen/analysieren ruhig mal einen Fortschrittbalken
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
 | 28.12.2026 | Fortschrittsbalken + Restzeit-Schätzung je Verarbeitungsstufe (hash/metadata) in `ProgressState`/`ScansPage.tsx`; Stufen ohne vorab bekannte Gesamtzahl (discover/match/name_match/report) zeigen bewusst keinen Balken | pytest 123/4 skipped (1 neuer Test, fängt alle Fortschritts-Snapshots ab), ruff clean, tsc+Build grün, Browser-E2E mit 3000 synthetischen Dateien (Balken 2%→71% über mehrere Polls, ETA-Anzeige bestätigt) | Kein Balken für discover/Gruppierung/Namensabgleich (Gesamtzahl dort nicht vorab bekannt bzw. keine Zwischenstände); kein einheitlicher Gesamt-%-Wert über den ganzen Job hinweg |
+
+## Phase D: Perzeptuelle Fingerprints (Bild/Video/Audio) für Ähnlichkeitssuche ohne Namenshinweis (28.12.2026)
+
+Nutzerwunsch: "Phase D musst du definitiv noch rein bringen, denn es geht ja genau darum, dass wir z. B. einen Film in 3 verschiedenen Qualitäten haben und im Kern ggf. nur ähnlich heißen — dann müssten wir das ja auch teilentziffern." Bisher erkannte das Tool nur byteidentische Duplikate (SHA-256) und ähnliche **Dateinamen** (Slice 2) — kein Weg, inhaltlich verwandte Dateien mit komplett unterschiedlichem Namen zu finden (z. B. derselbe Film in anderer Qualität/Encoding).
+
+**Neues, eigenes Scan-Profil `"fingerprint"`** (vierte Option neben `inventory`/`exact`/`name_only`, bewusst separat wegen "hohe Belastung bewusst starten", docs/02 §4): `discover` → `metadata` (liefert die für Video nötige Laufzeit) → `fingerprint` (Extraktion) → `fingerprint_match` (Kandidatensuche + Bewertung) → `report`.
+
+**Neue Tabelle `fingerprints`** (Migration `a3f6c9d1e204`, 1:1 zu `files`, analog `Media`): `phash_hex` (Bild, 64-Bit pHash via `ImageHash`), `frame_hashes_json`/`sampled_frame_count`/`sampled_duration_ms` (Video: N gleichmäßig verteilte, nicht-schwarze Frames per `ffmpeg`, je ein pHash), `chroma_raw_json`/`chroma_duration_s` (Audio: roher Chromaprint-Fingerprint via `fpcalc -raw -json`). `ImageHash==4.3.1` neu in `requirements.txt`; `libchromaprint-tools` (liefert `fpcalc`) neu im Docker-Image neben `ffmpeg`.
+
+**Kandidaten-Indexierung (kein O(n²) über die ganze Bibliothek, AGENTS.md):**
+- Bild/Video: 64-Bit-pHash in 4 Bänder à 16 Bit zerlegt (Mehrband-Index, docs/02 §4), ein gemeinsames Band genügt als Kandidat; bei Video Gruppierung auf Videoebene über die Einzel-Frame-Bänder.
+- Audio: nach analysierter Länge sortiertes Sliding-Window (±4 s) statt diskreter Buckets — vermeidet Doppelzählung an Bucket-Grenzen.
+- Video/Audio erlauben zusätzlich eine kleine Offset-Suche (±2 Frames bzw. ±5 Fingerprint-Werte), um leicht abweichende Startpunkte/Schnittfassungen zu tolerieren (docs/02 §4: "Segment-/Offsetabgleich").
+- Je Art ein Mindest-Score (`fingerprint_image_min_score`/`_video_min_score`/`_audio_min_score`, Default 80–85) sowie `top_k`/`max_pairs`-Begrenzung wie beim Namensabgleich — kein Datenmüll für Zufallstreffer, kein unbegrenzter Aufwand.
+
+**Neue `MatchRecord`-Methoden** `image_phash`/`video_phash`/`audio_chromaprint` mit eigenen Kategorien (`*_similar`/`*_similar_strong`, nie "exakt" oder "Duplikat") — jedes Ergebnis ist ein Hinweis mit Score, Sampling-Parametern (abgetastete Frames, analysierte Audiolänge) und ggf. Konflikten (z. B. Audio-Dauerkonflikt trotz ähnlichem Fingerprint), nie ein automatischer Treffer. Bereits von einem Menschen geprüfte Paare werden bei abweichender Neubewertung als `stale` markiert statt überschrieben (gleiches Prinzip wie beim Namensabgleich).
+
+**Frontend:** vierte Profil-Option "Ähnlichkeitssuche (Bild/Video/Audio-Fingerprints) — hohe Last" mit Warnhinweis in `ScansPage.tsx`; neue Stufenlabel "Perzeptuelle Fingerprints"/"Ähnlichkeitsabgleich"; neue Karte "Ähnlichkeitstreffer (Fingerprints)" auf der Treffer-Seite (`MatchesPage.tsx`) mit Auswahl der Art (Bild/Video/Audio), Kategorie-Badge, Belegen (inkl. übereinstimmender Frames/analysierter Audiolänge) und CSV-Export — analog zur bestehenden Namens-Kandidaten-Karte.
+
+**Testnachweise:**
+- `backend/tests/test_fingerprint_extractor.py` (8 Tests): echte synthetische Bilder (Pillow/ImageDraw) belegen, dass gleicher Inhalt in anderer Auflösung einen nahezu identischen Hash ergibt, komplett andere Bilder deutlich abweichen; Video/Audio über gemockten `subprocess.run` (gleiches Muster wie bei ffprobe) inkl. fehlender Binärdatei, Timeout, kaputtem JSON, und Schwarzbild-Frame-Filter.
+- `backend/tests/test_fingerprint_matcher.py` (13 Tests): Mehrband-Index, Hamming-Ähnlichkeit, Mindest-Frame-Anzahl bei Video, Offset-Toleranz bei Video/Audio, Audio-Dauerkonflikt trotz Fingerprint-Match.
+- `backend/tests/test_scanner_fingerprint.py` (2 Integrationstests): vollständiger Jobdurchlauf mit Profil `"fingerprint"` — zwei Bilder desselben Motivs in unterschiedlicher Auflösung erzeugen genau einen `image_phash`-Treffer, ein unbeteiligtes Bild keinen; Video ohne verfügbares `ffmpeg`/Laufzeit schlägt kontrolliert fehl (Job schließt "mit Fehlern" ab, kein Absturz).
+- `pytest -q` → **146 passed, 4 skipped** (23 neue Tests), `ruff check app tests` → "All checks passed!". Alembic-Migration gegen frische SQLite-DB sauber bis Head durchgelaufen.
+- Frontend: `npx tsc --noEmit` + `npm run build` fehlerfrei.
+- **Manueller Browser-E2E** (Scratch-Server, 7 synthetische Bilder, Profil "Ähnlichkeitssuche"): Job lief durch ("Abgeschlossen", 0 Fehler); Treffer-Seite zeigt das absichtlich erzeugte Ähnlichkeitspaar korrekt als "Bild: starke Ähnlichkeit" (Score 100); CSV-Export-Link vorhanden; Art-Dropdown (Bild/Video/Audio) funktioniert.
+
+**Dabei entdeckt, nicht Teil dieser Änderung (vorbestehender Bug, kein Diff in `CompareMatrix.tsx` durch diese Arbeit):** Der "Vergleichen"-Button öffnet die Vergleichsmatrix, die dann mit `Uncaught TypeError: Converting circular structure to JSON` abstürzt (leere Seite). Ursache liegt in `rowIsIdentical()`/`CompareMatrix.tsx:252-256,337` — `JSON.stringify` auf das Ergebnis von `row.render(...)` schlägt fehl, sobald eine Zelle eine gemountete DOM-Referenz statt eines reinen React-Elements enthält. Betrifft vermutlich jeden Vergleich, nicht nur Fingerprint-Treffer (Pfad ist seit der Slice-3-Erweiterung unverändert). **Noch nicht behoben** — eigener, unabhängiger Fix nötig, siehe nächster Abschnitt "Offen".
+
+**Noch nicht Teil dieser Änderung (bewusste Abgrenzung):** keine Zeitversatz-/Teilszenen-Suche bei Video (nur fester Sample-Raster); keine Crop-/Rotations-/Farbverschiebungs-Toleranz bei Bildern; kein persistenter BK-Tree-Index (Bucketierung läuft pro Lauf neu aus der DB); kein automatischer "gleiches Werk"-Schluss — immer nur Hinweis mit Score; ein zuvor passendes Paar, das durch eine Fingerprint-Änderung aus allen gemeinsamen Bändern/Fenstern herausfällt, wird nicht aktiv erkannt (bleibt bis zum nächsten Treffer-Fund unverändert stehen).
+
+### Entwicklungsprotokoll (Fortsetzung 7)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 28.12.2026 | Phase D: Bild-/Video-/Audio-Fingerprints (`image_phash`/`video_phash`/`audio_chromaprint`), neues Profil `fingerprint`, Migration `a3f6c9d1e204`, neue Module `fingerprint_extractor.py`/`fingerprint_matcher.py`, neue Treffer-Karte im Frontend | pytest 146/4 skipped (23 neue Tests), ruff clean, tsc+Build grün, Browser-E2E (Ähnlichkeitspaar korrekt erkannt, Score 100) | Keine Zeitversatzsuche bei Video, keine Crop-/Rotationstoleranz bei Bildern, kein persistenter Index; **vorbestehender CompareMatrix-Absturz entdeckt** (nicht Teil dieser Änderung, s. o.) — Fix folgt separat |

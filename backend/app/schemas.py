@@ -93,7 +93,7 @@ class BrowseResultOut(BaseModel):
 
 class JobCreateRequest(BaseModel):
     root_ids: list[str] = Field(min_length=1)
-    profile: Literal["inventory", "exact", "name_only"] = "exact"
+    profile: Literal["inventory", "exact", "name_only", "fingerprint"] = "exact"
     # Pro-Job-Filter (docs/04, Beispiel-Scan-Request): schränken nur ein, was
     # *dieser* Job neu inventarisiert/bewertet — bereits indexierte Dateien
     # bleiben unabhängig davon Teil des Gesamtindex (siehe app.scanner).

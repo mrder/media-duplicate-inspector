@@ -23,10 +23,32 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import get_sessionmaker
+from app.fingerprint_extractor import ALGORITHM_VERSION as FP_EXTRACT_VERSION
+from app.fingerprint_extractor import (
+    FingerprintResult,
+    extract_audio_fingerprint,
+    extract_image_fingerprint,
+    extract_video_fingerprint,
+)
+from app.fingerprint_matcher import ALGORITHM_VERSION as FP_MATCH_VERSION
+from app.fingerprint_matcher import band_keys, evaluate_audio_pair, evaluate_image_pair, evaluate_video_pair
 from app.hashing import HashError, compute_full_hash, compute_partial_hash, stat_signature
 from app.media_type import classify
 from app.metadata_extractor import ALGORITHM_VERSION, MediaResult, extract_image, extract_video_audio
-from app.models import File, Group, GroupMember, Job, JobRoot, MatchRecord, Media, Review, Root, ScanError, Setting
+from app.models import (
+    File,
+    Fingerprint,
+    Group,
+    GroupMember,
+    Job,
+    JobRoot,
+    MatchRecord,
+    Media,
+    Review,
+    Root,
+    ScanError,
+    Setting,
+)
 from app.name_matcher import ALGORITHM_VERSION as NAME_MATCH_VERSION
 from app.name_matcher import NameCandidateInput, NameMatchResult, bucket_key, evaluate_pair
 from app.title_parser import ALGORITHM_VERSION as TITLE_PARSE_VERSION
@@ -544,6 +566,324 @@ def _extract_metadata(session_local, job_id: str, checker: CooperativeChecker, p
     _save_progress(session_local, job_id, progress, stage="metadata")
 
 
+def _apply_fingerprint_result(fp: Fingerprint, result: FingerprintResult, input_signature: str) -> None:
+    fp.kind = result.kind
+    fp.status = result.status
+    fp.error_message = result.error_message
+    fp.phash_hex = result.phash_hex
+    fp.frame_hashes_json = (
+        json.dumps(
+            [{"t_ms": fh.t_ms, "phash_hex": fh.phash_hex} for fh in result.frame_hashes],
+            ensure_ascii=False,
+        )
+        if result.frame_hashes
+        else None
+    )
+    fp.sampled_frame_count = len(result.frame_hashes) or None
+    fp.sampled_duration_ms = result.sampled_duration_ms
+    fp.chroma_raw_json = json.dumps(result.chroma_raw, ensure_ascii=False) if result.chroma_raw else None
+    fp.chroma_duration_s = result.chroma_duration_s
+    fp.algorithm_version = FP_EXTRACT_VERSION
+    fp.input_signature = input_signature
+    fp.extracted_at = datetime.now(timezone.utc)
+
+
+def _extract_fingerprints(session_local, job_id: str, checker: CooperativeChecker, progress: ProgressState) -> None:
+    """Perzeptuelle Fingerprints extrahieren (Phase D).
+
+    Setzt eine bereits gelaufene Metadatenextraktion voraus: Video braucht
+    `Media.duration_ms`, um die Sample-Zeitpunkte zu bestimmen (das Profil
+    "fingerprint" ruft deshalb vorher `_extract_metadata` auf, siehe
+    `run_job_sync`). Idempotent wie die Metadaten-Stufe: nur Dateien ohne
+    passende Fingerprint-Zeile (gleiche stat_signature + Analyseversion)
+    werden erneut analysiert.
+    """
+    settings = get_settings()
+    scan = settings.scan
+
+    with session_local() as db:
+        candidates = (
+            db.query(File)
+            .outerjoin(Fingerprint, Fingerprint.file_id == File.id)
+            .filter(
+                File.state == "active",
+                File.media_type.in_(("video", "image", "audio")),
+                (Fingerprint.id.is_(None))
+                | (Fingerprint.input_signature != File.stat_signature)
+                | (Fingerprint.algorithm_version != FP_EXTRACT_VERSION),
+            )
+            .all()
+        )
+        file_ids = [f.id for f in candidates]
+        root_paths = {r.id: r.container_path for r in db.query(Root).all()}
+
+    progress.start_stage(len(file_ids), detail="Perzeptuelle Fingerprints (Bild/Video/Audio)")
+    _save_progress(session_local, job_id, progress, stage="fingerprint")
+
+    for file_id in file_ids:
+        checker.tick()
+        with session_local() as db:
+            f = db.get(File, file_id)
+            if f is None or f.state != "active":
+                continue
+            root_path = root_paths.get(f.root_id)
+            if root_path is None:
+                continue
+            abs_path = Path(root_path) / f.relative_path
+            try:
+                if f.media_type == "image":
+                    result = extract_image_fingerprint(abs_path, scan.max_image_pixels)
+                elif f.media_type == "audio":
+                    result = extract_audio_fingerprint(
+                        abs_path, scan.fpcalc_timeout_seconds, scan.fpcalc_max_length_seconds
+                    )
+                else:
+                    media = db.query(Media).filter(Media.file_id == f.id).first()
+                    duration_ms = media.duration_ms if media else None
+                    result = extract_video_fingerprint(
+                        abs_path,
+                        duration_ms,
+                        scan.fingerprint_video_frame_count,
+                        scan.fingerprint_frame_timeout_seconds,
+                        scan.fingerprint_min_frame_stddev,
+                    )
+            except Exception as exc:  # noqa: BLE001 - Extraktor darf Job nie abbrechen
+                _log_error(db, job_id, f.root_id, f.relative_path, "fingerprint", "fingerprint_error", str(exc))
+                progress.errors += 1
+                db.commit()
+                progress.processed += 1
+                progress.stage_processed += 1
+                continue
+
+            fp = db.query(Fingerprint).filter(Fingerprint.file_id == f.id).first()
+            if fp is None:
+                fp = Fingerprint(file_id=f.id)
+                db.add(fp)
+            _apply_fingerprint_result(fp, result, f.stat_signature)
+            if result.status == "error":
+                _log_error(
+                    db, job_id, f.root_id, f.relative_path, "fingerprint",
+                    "fingerprint_extraction_failed", result.error_message or "unbekannter Fehler",
+                )
+                progress.errors += 1
+            db.commit()
+        progress.processed += 1
+        progress.stage_processed += 1
+        if progress.processed % CHECK_INTERVAL_FILES == 0:
+            _save_progress(session_local, job_id, progress, stage="fingerprint")
+    _save_progress(session_local, job_id, progress, stage="fingerprint")
+
+
+def _fingerprint_evidence(kind: str, result) -> list[dict]:  # noqa: ANN001 - Union mehrerer Result-Typen
+    if kind == "image":
+        return [{"type": "phash_similarity", "relation": "similar", "value": result.score}]
+    if kind == "video":
+        return [
+            {"type": "phash_similarity", "relation": "similar", "value": result.score},
+            {"type": "matched_frames", "relation": "info", "value": result.matched_frames},
+            {"type": "sampled_frames", "relation": "info", "value": result.sampled_frames},
+        ]
+    return [
+        {"type": "chromaprint_similarity", "relation": "similar", "value": result.score},
+        {"type": "analyzed_seconds_left", "relation": "info", "value": result.duration_left_s},
+        {"type": "analyzed_seconds_right", "relation": "info", "value": result.duration_right_s},
+    ]
+
+
+def _match_fingerprints(session_local, job_id: str) -> None:
+    """Fingerprint-Kandidaten bilden und bewerten (Phase D).
+
+    Mehrband-Index (docs/02 §4) für Bild/Video statt globalem O(n²)-Vergleich;
+    Audio nutzt ein nach Dauer sortiertes Sliding-Window (gleiches Prinzip wie
+    die Größen-Bucketierung beim Bytehashing in `_hash_candidates`). Jedes
+    Ergebnis ist ein Hinweis mit Score, nie ein automatischer Treffer. Bereits
+    von einem Menschen geprüfte Paare (Review-Status != "open") werden bei
+    abweichender Neubewertung als `stale` markiert statt stillschweigend
+    überschrieben (gleiches Prinzip wie `_match_names`).
+
+    Bekannte Grenze (siehe PROJEKTSTATUS.md, Phase D): es wird nicht aktiv
+    erkannt, wenn ein zuvor passendes Paar durch eine Fingerprint-Änderung aus
+    allen gemeinsamen Bändern/Bucket-Fenstern herausfällt — der alte
+    MatchRecord bleibt dann unverändert stehen, bis ein neuer Lauf das Paar
+    erneut als Kandidat findet. Kein persistenter Index, kein Rebuild-Trigger.
+    """
+    settings = get_settings()
+    scan = settings.scan
+    max_pairs = scan.fingerprint_match_max_pairs
+    top_k = scan.fingerprint_match_top_k
+
+    with session_local() as db:
+        rows = (
+            db.query(File, Fingerprint)
+            .join(Fingerprint, Fingerprint.file_id == File.id)
+            .filter(File.state == "active", Fingerprint.status == "ok")
+            .all()
+        )
+        exact_pairs = {
+            frozenset((m.left_file_id, m.right_file_id))
+            for m in db.query(MatchRecord).filter(MatchRecord.method == "full_hash").all()
+        }
+
+        by_kind: dict[str, list[tuple[File, Fingerprint]]] = {"image": [], "video": [], "audio": []}
+        for f, fp in rows:
+            if fp.kind in by_kind:
+                by_kind[fp.kind].append((f, fp))
+
+        pair_count = 0
+        candidates_per_file: dict[str, int] = {}
+
+        def _allow(a_id: str, b_id: str) -> bool:
+            if pair_count >= max_pairs:
+                return False
+            if frozenset((a_id, b_id)) in exact_pairs:
+                return False
+            if candidates_per_file.get(a_id, 0) >= top_k or candidates_per_file.get(b_id, 0) >= top_k:
+                return False
+            return True
+
+        def _record(method: str, a_id: str, b_id: str, category: str, evidence: list[dict], conflicts: list[dict]) -> None:
+            nonlocal pair_count
+            left_id, right_id = sorted([a_id, b_id])
+            existing = (
+                db.query(MatchRecord)
+                .filter(
+                    MatchRecord.left_file_id == left_id,
+                    MatchRecord.right_file_id == right_id,
+                    MatchRecord.method == method,
+                )
+                .first()
+            )
+            reviewed = existing is not None and (
+                db.query(Review)
+                .filter(
+                    Review.target_type == "pair",
+                    Review.target_id == existing.id,
+                    Review.status != "open",
+                )
+                .first()
+                is not None
+            )
+            if existing is None:
+                existing = MatchRecord(left_file_id=left_id, right_file_id=right_id, method=method)
+                db.add(existing)
+            existing.algorithm_version = FP_MATCH_VERSION
+            existing.category = category
+            existing.evidence_json = json.dumps(evidence, ensure_ascii=False)
+            existing.conflicts_json = json.dumps(conflicts, ensure_ascii=False)
+            existing.evaluated_at = datetime.now(timezone.utc)
+            existing.stale = reviewed
+            pair_count += 1
+            candidates_per_file[a_id] = candidates_per_file.get(a_id, 0) + 1
+            candidates_per_file[b_id] = candidates_per_file.get(b_id, 0) + 1
+
+        # Bild: Mehrband-Index
+        image_buckets: dict[tuple[int, int], list[tuple[File, Fingerprint]]] = {}
+        for f, fp in by_kind["image"]:
+            if not fp.phash_hex:
+                continue
+            for key in band_keys(fp.phash_hex):
+                image_buckets.setdefault(key, []).append((f, fp))
+        seen_image_pairs: set[frozenset] = set()
+        for items in image_buckets.values():
+            if pair_count >= max_pairs:
+                break
+            for i in range(len(items)):
+                for j in range(i + 1, len(items)):
+                    if pair_count >= max_pairs:
+                        break
+                    (fa, fpa), (fb, fpb) = items[i], items[j]
+                    pair_key = frozenset((fa.id, fb.id))
+                    if pair_key in seen_image_pairs:
+                        continue
+                    seen_image_pairs.add(pair_key)
+                    if not _allow(fa.id, fb.id):
+                        continue
+                    result = evaluate_image_pair(
+                        fpa.phash_hex, fpb.phash_hex, min_score=scan.fingerprint_image_min_score
+                    )
+                    if result is None:
+                        continue
+                    _record(
+                        "image_phash", fa.id, fb.id, result.category,
+                        _fingerprint_evidence("image", result), [],
+                    )
+        db.commit()
+
+        # Video: Mehrband-Index über Einzel-Frames, Kandidatenbildung auf Videoebene
+        video_buckets: dict[tuple[int, int], set[str]] = {}
+        video_frames: dict[str, list[tuple[int, str]]] = {}
+        for f, fp in by_kind["video"]:
+            if not fp.frame_hashes_json:
+                continue
+            frames = sorted(
+                (item["t_ms"], item["phash_hex"]) for item in json.loads(fp.frame_hashes_json)
+            )
+            video_frames[f.id] = frames
+            for _, phash_hex in frames:
+                for key in band_keys(phash_hex):
+                    video_buckets.setdefault(key, set()).add(f.id)
+        video_candidate_pairs: set[frozenset] = set()
+        for file_ids in video_buckets.values():
+            ids = list(file_ids)
+            for i in range(len(ids)):
+                for j in range(i + 1, len(ids)):
+                    video_candidate_pairs.add(frozenset((ids[i], ids[j])))
+        for pair_key in video_candidate_pairs:
+            if pair_count >= max_pairs:
+                break
+            a_id, b_id = tuple(pair_key)
+            if not _allow(a_id, b_id):
+                continue
+            result = evaluate_video_pair(
+                video_frames[a_id], video_frames[b_id],
+                min_score=scan.fingerprint_video_min_score,
+                min_matched_frames=scan.fingerprint_video_min_matched_frames,
+            )
+            if result is None:
+                continue
+            _record(
+                "video_phash", a_id, b_id, result.category,
+                _fingerprint_evidence("video", result), [],
+            )
+        db.commit()
+
+        # Audio: nach Dauer sortiertes Sliding-Window statt diskreter Buckets
+        # (vermeidet Doppelzählung an Bucket-Grenzen, gleiches Toleranzfenster).
+        audio_items = sorted(
+            (
+                (f, fp)
+                for f, fp in by_kind["audio"]
+                if fp.chroma_raw_json and fp.chroma_duration_s is not None
+            ),
+            key=lambda pair: pair[1].chroma_duration_s,
+        )
+        duration_window_s = 4.0
+        for i in range(len(audio_items)):
+            if pair_count >= max_pairs:
+                break
+            fa, fpa = audio_items[i]
+            for j in range(i + 1, len(audio_items)):
+                if pair_count >= max_pairs:
+                    break
+                fb, fpb = audio_items[j]
+                if fpb.chroma_duration_s - fpa.chroma_duration_s > duration_window_s:
+                    break
+                if not _allow(fa.id, fb.id):
+                    continue
+                result = evaluate_audio_pair(
+                    json.loads(fpa.chroma_raw_json), fpa.chroma_duration_s,
+                    json.loads(fpb.chroma_raw_json), fpb.chroma_duration_s,
+                    min_score=scan.fingerprint_audio_min_score,
+                )
+                if result is None:
+                    continue
+                _record(
+                    "audio_chromaprint", fa.id, fb.id, result.category,
+                    _fingerprint_evidence("audio", result), result.conflicts,
+                )
+        db.commit()
+
+
 def _build_exact_groups(session_local, job_id: str) -> None:
     with session_local() as db:
 
@@ -965,6 +1305,26 @@ def run_job_sync(job_id: str) -> None:
             progress.start_stage(None)
             _save_progress(session_local, job_id, progress, stage="name_match")
             _match_names(session_local, job_id, filters)
+
+            progress.start_stage(None)
+            _save_progress(session_local, job_id, progress, stage="report")
+        elif profile == "fingerprint":
+            # Perzeptuelle Ähnlichkeitssuche (Phase D) — bewusst eigenes,
+            # separat zu wählendes Profil (docs/02 §4: "hohe Belastung
+            # bewusst starten"), nicht Teil von "exact"/"name_only". Metadaten
+            # laufen zuerst, da die Video-Fingerprint-Extraktion die bereits
+            # per ffprobe bekannte Laufzeit braucht (siehe _extract_fingerprints).
+            progress.start_stage(None)
+            _save_progress(session_local, job_id, progress, stage="metadata")
+            _extract_metadata(session_local, job_id, checker, progress)
+
+            progress.start_stage(None)
+            _save_progress(session_local, job_id, progress, stage="fingerprint")
+            _extract_fingerprints(session_local, job_id, checker, progress)
+
+            progress.start_stage(None)
+            _save_progress(session_local, job_id, progress, stage="fingerprint_match")
+            _match_fingerprints(session_local, job_id)
 
             progress.start_stage(None)
             _save_progress(session_local, job_id, progress, stage="report")

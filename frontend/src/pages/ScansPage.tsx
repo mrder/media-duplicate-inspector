@@ -404,7 +404,7 @@ const MEDIA_TYPE_OPTIONS: { value: "video" | "image" | "audio" | "other"; label:
 
 function JobCreator({ roots, onStarted }: { roots: RootInfo[]; onStarted: () => void }) {
   const [selected, setSelected] = useState<string[]>([]);
-  const [profile, setProfile] = useState<"inventory" | "exact" | "name_only">("exact");
+  const [profile, setProfile] = useState<"inventory" | "exact" | "name_only" | "fingerprint">("exact");
   const [mediaTypes, setMediaTypes] = useState<string[]>([]);
   const [extensions, setExtensions] = useState("");
   const [minSizeMib, setMinSizeMib] = useState("");
@@ -475,17 +475,26 @@ function JobCreator({ roots, onStarted }: { roots: RootInfo[]; onStarted: () => 
         <select
           id="profile"
           value={profile}
-          onChange={(e) => setProfile(e.target.value as "inventory" | "exact" | "name_only")}
+          onChange={(e) => setProfile(e.target.value as "inventory" | "exact" | "name_only" | "fingerprint")}
         >
           <option value="exact">Exakte Duplikate (Inventar + Hash + Gruppierung)</option>
           <option value="name_only">Nur Namen (schnell, ohne Hashing — technische Metadaten + Namensabgleich)</option>
           <option value="inventory">Nur Inventar (schnell, kein Hashing)</option>
+          <option value="fingerprint">Ähnlichkeitssuche (Bild/Video/Audio-Fingerprints) — hohe Last</option>
         </select>
         {profile === "name_only" && (
           <p className="faint" style={{ marginTop: 6 }}>
             Liest nur Datei-Header (ffprobe/Pillow), nicht den vollständigen Dateiinhalt — schont die Festplatte,
             findet aber keine exakten Byte-Duplikate. Für die volle Prüfung später zusätzlich "Exakte Duplikate"
             laufen lassen.
+          </p>
+        )}
+        {profile === "fingerprint" && (
+          <p className="faint" style={{ marginTop: 6 }}>
+            Sucht ähnliche Bilder/Videos/Musik auch bei komplett unterschiedlichen Dateinamen (z. B. derselbe Film in
+            anderer Qualität) über Perceptual Hashing — liest dafür jede Datei vollständig bzw. extrahiert
+            Einzelbilder per ffmpeg, verursacht also spürbar mehr Last als "Nur Namen". Ergebnis ist immer nur ein
+            Ähnlichkeits-Hinweis mit Score, nie ein automatischer Treffer.
           </p>
         )}
       </div>
@@ -584,6 +593,8 @@ const STAGE_LABELS: Record<string, string> = {
   match: "Gruppierung",
   metadata: "Technische Metadaten",
   name_match: "Namensabgleich",
+  fingerprint: "Perzeptuelle Fingerprints",
+  fingerprint_match: "Ähnlichkeitsabgleich",
   report: "Abschluss",
 };
 

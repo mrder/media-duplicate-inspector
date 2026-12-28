@@ -10,3 +10,4 @@ python-multipart==0.0.20
 PyYAML==6.0.2
 Pillow==11.1.0
 rapidfuzz==4.0.1
+ImageHash==4.3.1

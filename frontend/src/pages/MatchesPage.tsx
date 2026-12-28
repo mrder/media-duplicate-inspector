@@ -219,6 +219,159 @@ function NameCandidatesCard() {
   );
 }
 
+const FINGERPRINT_METHODS = [
+  { value: "image_phash", label: "Bilder (pHash)" },
+  { value: "video_phash", label: "Videos (Frame-pHash)" },
+  { value: "audio_chromaprint", label: "Audio (Chromaprint)" },
+] as const;
+
+function FingerprintCandidatesCard() {
+  const [method, setMethod] = useState<string>("image_phash");
+  const [offset, setOffset] = useState(0);
+  const [compareIds, setCompareIds] = useState<string[] | null>(null);
+  const queryClient = useQueryClient();
+
+  const matchesQuery = useQuery({
+    queryKey: ["fingerprint-matches", method, offset],
+    queryFn: () =>
+      api.get<MatchesPageData>("/matches", {
+        method,
+        sort: "evaluated_at",
+        sort_direction: "desc",
+        limit: PAGE_SIZE,
+        offset,
+      }),
+  });
+
+  const page = matchesQuery.data?.page;
+  const items = matchesQuery.data?.items ?? [];
+
+  return (
+    <div className="card" style={{ marginTop: 20 }}>
+      <p className="section-title">Ähnlichkeitstreffer (Fingerprints)</p>
+      <p className="faint" style={{ marginTop: -6, marginBottom: 10 }}>
+        Kein Namenshinweis nötig — gefunden über Perceptual Hashing auf dem tatsächlichen Bild-/Video-/Audioinhalt
+        (Profil "Ähnlichkeitssuche"). Score ist immer nur ein Hinweis, nie ein Beweis für Werkidentität; bei Video
+        zeigt die Anzahl übereinstimmender Frames, wie belastbar der Treffer ist, bei Audio warnt ein Konflikt vor
+        abweichender Länge trotz ähnlichem Fingerprint.
+      </p>
+      <div className="toolbar" style={{ marginBottom: 10 }}>
+        <div className="field" style={{ marginBottom: 0 }}>
+          <label htmlFor="fp-method">Art</label>
+          <select
+            id="fp-method"
+            value={method}
+            onChange={(e) => {
+              setMethod(e.target.value);
+              setOffset(0);
+            }}
+          >
+            {FINGERPRINT_METHODS.map((m) => (
+              <option key={m.value} value={m.value}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <a
+          className="btn btn-secondary"
+          style={{ alignSelf: "flex-end" }}
+          href={exportUrl("/exports/matches", { method })}
+        >
+          CSV-Export (gefiltert)
+        </a>
+      </div>
+
+      {matchesQuery.error && <ErrorBanner error={matchesQuery.error} />}
+      {matchesQuery.isLoading && <LoadingState />}
+      {matchesQuery.data && items.length === 0 && (
+        <EmptyState>
+          Keine Ähnlichkeitstreffer dieser Art gefunden (oder noch kein Scan mit Profil "Ähnlichkeitssuche" gelaufen).
+        </EmptyState>
+      )}
+
+      {items.length > 0 && (
+        <div className="table-scroll">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Datei A</th>
+                <th>Datei B</th>
+                <th>Kategorie</th>
+                <th>Belege</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((m) => (
+                <Fragment key={m.id}>
+                  <tr>
+                    <td className="path" title={m.left_relative_path}>
+                      {m.left_root_label}/{m.left_relative_path}
+                    </td>
+                    <td className="path" title={m.right_relative_path}>
+                      {m.right_root_label}/{m.right_relative_path}
+                    </td>
+                    <td>
+                      <span className={`badge ${m.category.endsWith("_strong") ? "ok" : ""}`}>
+                        {CATEGORY_LABELS[m.category] ?? m.category}
+                      </span>
+                    </td>
+                    <td className="faint">
+                      {m.evidence.map((e) => `${EVIDENCE_LABELS[e.type] ?? e.type}: ${String(e.value ?? "")}`).join(" · ")}
+                      {m.conflicts.length > 0 && (
+                        <span style={{ marginLeft: 6 }}>
+                          {m.conflicts.map((c) => `⚠ ${c.type}`).join(", ")}
+                        </span>
+                      )}
+                    </td>
+                    <td>
+                      <button
+                        className="btn btn-secondary btn-small"
+                        onClick={() => setCompareIds([m.left_file_id, m.right_file_id])}
+                      >
+                        Vergleichen
+                      </button>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td colSpan={5} style={{ paddingTop: 0 }}>
+                      <PairReviewForm
+                        match={m}
+                        onSaved={() => void queryClient.invalidateQueries({ queryKey: ["fingerprint-matches"] })}
+                      />
+                    </td>
+                  </tr>
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {page && page.total > PAGE_SIZE && (
+        <div className="toolbar" style={{ marginTop: 12 }}>
+          <button className="btn btn-secondary" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>
+            Zurück
+          </button>
+          <span className="muted">
+            {offset + 1}–{Math.min(offset + PAGE_SIZE, page.total)} von {page.total}
+          </span>
+          <button
+            className="btn btn-secondary"
+            disabled={offset + PAGE_SIZE >= page.total}
+            onClick={() => setOffset(offset + PAGE_SIZE)}
+          >
+            Weiter
+          </button>
+        </div>
+      )}
+
+      {compareIds && <CompareMatrix fileIds={compareIds} onClose={() => setCompareIds(null)} />}
+    </div>
+  );
+}
+
 function ReviewForm({ group, onSaved }: { group: GroupDetail; onSaved: () => void }) {
   const [status, setStatus] = useState(group.review?.status ?? "open");
   const [note, setNote] = useState(group.review?.note ?? "");
@@ -510,6 +663,7 @@ export default function MatchesPage() {
       )}
 
       <NameCandidatesCard />
+      <FingerprintCandidatesCard />
     </div>
   );
 }

@@ -37,9 +37,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     MDI_COOKIE_SECURE=1
 
 # ffmpeg (liefert ffprobe) für die technische Metadatenextraktion (Phase B,
-# Slice 1); --no-install-recommends hält das Image schlank.
+# Slice 1) sowie libchromaprint-tools (liefert fpcalc) für die Audio-
+# Fingerprints (Phase D); --no-install-recommends hält das Image schlank.
 RUN apt-get update \
-    && apt-get install --no-install-recommends -y ffmpeg \
+    && apt-get install --no-install-recommends -y ffmpeg libchromaprint-tools \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
