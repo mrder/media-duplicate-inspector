@@ -290,15 +290,31 @@ function RootsTable({ roots, canManage, onChanged }: { roots: RootInfo[]; canMan
   );
 }
 
+const MEDIA_TYPE_OPTIONS: { value: "video" | "image" | "audio" | "other"; label: string }[] = [
+  { value: "video", label: "Video" },
+  { value: "image", label: "Bild" },
+  { value: "audio", label: "Audio" },
+  { value: "other", label: "Sonstige" },
+];
+
 function JobCreator({ roots, onStarted }: { roots: RootInfo[]; onStarted: () => void }) {
   const [selected, setSelected] = useState<string[]>([]);
   const [profile, setProfile] = useState<"inventory" | "exact" | "name_only">("exact");
+  const [mediaTypes, setMediaTypes] = useState<string[]>([]);
+  const [extensions, setExtensions] = useState("");
+  const [minSizeMib, setMinSizeMib] = useState("");
+  const [nameThreshold, setNameThreshold] = useState("");
+  const [candidateLimit, setCandidateLimit] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const enabledRoots = roots.filter((r) => r.enabled);
 
   function toggle(id: string) {
     setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+  }
+
+  function toggleMediaType(value: string) {
+    setMediaTypes((cur) => (cur.includes(value) ? cur.filter((x) => x !== value) : [...cur, value]));
   }
 
   async function start() {
@@ -309,7 +325,19 @@ function JobCreator({ roots, onStarted }: { roots: RootInfo[]; onStarted: () => 
     }
     setBusy(true);
     try {
-      await api.post("/jobs", { root_ids: selected, profile });
+      const extensionList = extensions
+        .split(",")
+        .map((e) => e.trim())
+        .filter(Boolean);
+      await api.post("/jobs", {
+        root_ids: selected,
+        profile,
+        media_types: mediaTypes.length > 0 ? mediaTypes : undefined,
+        extensions: extensionList.length > 0 ? extensionList : undefined,
+        min_size_bytes: minSizeMib ? Math.round(Number(minSizeMib) * 1024 * 1024) : undefined,
+        name_threshold: nameThreshold ? Number(nameThreshold) : undefined,
+        candidate_limit_per_file: candidateLimit ? Number(candidateLimit) : undefined,
+      });
       setSelected([]);
       onStarted();
     } catch (err) {
@@ -356,6 +384,71 @@ function JobCreator({ roots, onStarted }: { roots: RootInfo[]; onStarted: () => 
           </p>
         )}
       </div>
+      <details style={{ marginBottom: 12 }}>
+        <summary style={{ cursor: "pointer" }}>Erweiterte Filter (optional, nur für diesen Scan)</summary>
+        <p className="faint" style={{ marginTop: 6 }}>
+          Schränken nur ein, was <strong>dieser</strong> Scan neu inventarisiert bzw. bewertet. Bereits indexierte
+          Dateien aus früheren Scans bleiben unabhängig davon Teil des Gesamtindex.
+        </p>
+        <div className="toolbar" style={{ marginTop: 6 }}>
+          <div className="field" style={{ marginBottom: 0 }}>
+            <label>Medienart</label>
+            <div className="chip-group">
+              {MEDIA_TYPE_OPTIONS.map((opt) => (
+                <label key={opt.value} style={{ display: "flex", alignItems: "center", gap: 6, margin: 0 }}>
+                  <input
+                    type="checkbox"
+                    checked={mediaTypes.includes(opt.value)}
+                    onChange={() => toggleMediaType(opt.value)}
+                  />
+                  {opt.label}
+                </label>
+              ))}
+            </div>
+          </div>
+          <div className="field" style={{ marginBottom: 0 }}>
+            <label htmlFor="job-extensions">Dateiendungen (Komma-getrennt)</label>
+            <input
+              id="job-extensions"
+              placeholder="z. B. mkv, mp4"
+              value={extensions}
+              onChange={(e) => setExtensions(e.target.value)}
+            />
+          </div>
+          <div className="field" style={{ marginBottom: 0 }}>
+            <label htmlFor="job-minsize">Mindestgröße (MiB)</label>
+            <input
+              id="job-minsize"
+              type="number"
+              min={0}
+              value={minSizeMib}
+              onChange={(e) => setMinSizeMib(e.target.value)}
+            />
+          </div>
+          <div className="field" style={{ marginBottom: 0 }}>
+            <label htmlFor="job-name-threshold">Namens-Mindestähnlichkeit (0–100)</label>
+            <input
+              id="job-name-threshold"
+              type="number"
+              min={0}
+              max={100}
+              value={nameThreshold}
+              onChange={(e) => setNameThreshold(e.target.value)}
+            />
+          </div>
+          <div className="field" style={{ marginBottom: 0 }}>
+            <label htmlFor="job-candidate-limit">Kandidaten je Datei (1–50)</label>
+            <input
+              id="job-candidate-limit"
+              type="number"
+              min={1}
+              max={50}
+              value={candidateLimit}
+              onChange={(e) => setCandidateLimit(e.target.value)}
+            />
+          </div>
+        </div>
+      </details>
       <button className="btn" onClick={() => void start()} disabled={busy}>
         {busy ? "Wird gestartet…" : "Scan starten"}
       </button>
@@ -454,6 +547,13 @@ function JobsList({ jobs, canManage, onChanged }: { jobs: Job[]; canManage: bool
                       Bytes verarbeitet: {formatBytes(job.progress.bytes_processed ?? 0)} · Aktuelle Root:{" "}
                       {job.progress.current_root ?? "—"}
                     </p>
+                    {Object.keys(job.filters).length > 0 && (
+                      <p className="faint">
+                        Filter: {Object.entries(job.filters)
+                          .map(([k, v]) => `${k}=${Array.isArray(v) ? v.join("/") : v}`)
+                          .join(" · ")}
+                      </p>
+                    )}
                     <p className="section-title">Root-Fortschritt</p>
                     <ul style={{ margin: 0, paddingLeft: 18 }}>
                       {job.roots.map((r) => (

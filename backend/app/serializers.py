@@ -167,6 +167,7 @@ def job_to_out(db: Session, job) -> JobOut:  # noqa: ANN001
         heartbeat_at=job.heartbeat_at,
         progress=json.loads(job.progress_json or "{}"),
         message=job.message,
+        filters=json.loads(job.options_json or "{}"),
         roots=[
             JobRootOut(
                 root_id=jr.root_id,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -29,7 +30,25 @@ def create_job(
             status.HTTP_409_CONFLICT, detail=f"Root(s) nicht aktiviert/validiert: {disabled}"
         )
 
-    job = Job(profile=payload.profile, triggered_by_user_id=admin.id, state="queued", stage="discover")
+    filters: dict[str, object] = {}
+    if payload.media_types:
+        filters["media_types"] = payload.media_types
+    if payload.extensions:
+        filters["extensions"] = payload.extensions
+    if payload.min_size_bytes is not None:
+        filters["min_size_bytes"] = payload.min_size_bytes
+    if payload.name_threshold is not None:
+        filters["name_threshold"] = payload.name_threshold
+    if payload.candidate_limit_per_file is not None:
+        filters["candidate_limit_per_file"] = payload.candidate_limit_per_file
+
+    job = Job(
+        profile=payload.profile,
+        triggered_by_user_id=admin.id,
+        state="queued",
+        stage="discover",
+        options_json=json.dumps(filters, ensure_ascii=False),
+    )
     db.add(job)
     db.flush()
     for root in roots:

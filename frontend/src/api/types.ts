@@ -62,6 +62,7 @@ export interface Job {
   progress: JobProgress;
   message: string | null;
   roots: JobRootInfo[];
+  filters: Record<string, string | number | string[]>;
 }
 
 export interface ScanErrorEntry {

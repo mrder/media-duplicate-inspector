@@ -224,6 +224,67 @@ def test_full_scan_job_via_api_finds_name_candidate(client, app_env):
     assert resp.status_code == 200, resp.text
 
 
+def test_job_filters_limit_indexing_via_api(client, app_env):
+    """Pro-Job-Filter (docs/04): media_types/min_size_bytes über die echte API
+    gesetzt, wirken auf den Scan und werden in der Job-Antwort gespiegelt."""
+    setup_admin(client)
+    headers = _csrf_headers(client)
+
+    root_dir = app_env["scan_base"] / "gefiltert"
+    root_dir.mkdir()
+    (root_dir / "video.mkv").write_bytes(b"x" * 2000)
+    (root_dir / "bild.jpg").write_bytes(b"y" * 2000)
+
+    resp = client.post(
+        "/api/v1/roots",
+        json={"label": "Gefiltert", "container_path": str(root_dir), "enabled": True},
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+    root_id = resp.json()["id"]
+
+    resp = client.post(
+        "/api/v1/jobs",
+        json={
+            "root_ids": [root_id],
+            "profile": "inventory",
+            "media_types": ["video"],
+            "min_size_bytes": 500,
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 202, resp.text
+    job_id = resp.json()["id"]
+    assert resp.json()["filters"] == {"media_types": ["video"], "min_size_bytes": 500}
+
+    final_state = None
+    for _ in range(100):
+        resp = client.get(f"/api/v1/jobs/{job_id}")
+        state = resp.json()["state"]
+        if state in ("completed", "completed_with_errors", "failed", "canceled"):
+            final_state = state
+            break
+        time.sleep(0.1)
+    assert final_state == "completed"
+    assert resp.json()["filters"] == {"media_types": ["video"], "min_size_bytes": 500}
+
+    resp = client.get("/api/v1/files", params={"root_id": root_id})
+    assert resp.status_code == 200
+    paths = {f["relative_path"] for f in resp.json()["items"]}
+    assert paths == {"video.mkv"}
+
+
+def test_job_rejects_invalid_media_type_filter(client, app_env):
+    setup_admin(client)
+    headers = _csrf_headers(client)
+    resp = client.post(
+        "/api/v1/jobs",
+        json={"root_ids": ["does-not-matter"], "media_types": ["nonsense"]},
+        headers=headers,
+    )
+    assert resp.status_code == 422
+
+
 def test_root_overlap_blocks_creation_even_when_existing_root_disabled(client, app_env):
     """Eine überlagernde, aber deaktivierte Root blockiert weiterhin neue Roots
     darunter (AGENTS.md: nie dieselben Dateien über zwei Roots sehen) —

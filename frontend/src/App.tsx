@@ -8,6 +8,7 @@ import DashboardPage from "./pages/DashboardPage";
 import ScansPage from "./pages/ScansPage";
 import FilesPage from "./pages/FilesPage";
 import MatchesPage from "./pages/MatchesPage";
+import ReportsPage from "./pages/ReportsPage";
 import SettingsPage from "./pages/SettingsPage";
 
 export default function App() {
@@ -41,6 +42,7 @@ export default function App() {
         <Route path="/scans" element={<ScansPage />} />
         <Route path="/dateien" element={<FilesPage />} />
         <Route path="/treffer" element={<MatchesPage />} />
+        <Route path="/berichte" element={<ReportsPage />} />
         <Route path="/einstellungen" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

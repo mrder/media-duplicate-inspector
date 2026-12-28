@@ -115,6 +115,13 @@ function NameCandidatesCard() {
             <option value="name_score">Namensähnlichkeit (% absteigend)</option>
           </select>
         </div>
+        <a
+          className="btn btn-secondary"
+          style={{ alignSelf: "flex-end" }}
+          href={exportUrl("/exports/matches", { method: "name_fuzzy", category: category || undefined })}
+        >
+          CSV-Export (gefiltert)
+        </a>
       </div>
 
       {matchesQuery.error && <ErrorBanner error={matchesQuery.error} />}

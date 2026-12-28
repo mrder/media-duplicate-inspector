@@ -72,11 +72,34 @@ class DiscoveredRootOut(BaseModel):
 class JobCreateRequest(BaseModel):
     root_ids: list[str] = Field(min_length=1)
     profile: Literal["inventory", "exact", "name_only"] = "exact"
+    # Pro-Job-Filter (docs/04, Beispiel-Scan-Request): schränken nur ein, was
+    # *dieser* Job neu inventarisiert/bewertet — bereits indexierte Dateien
+    # bleiben unabhängig davon Teil des Gesamtindex (siehe app.scanner).
+    media_types: list[Literal["video", "image", "audio", "other"]] | None = None
+    extensions: list[str] | None = None
+    min_size_bytes: int | None = Field(default=None, ge=0)
+    name_threshold: int | None = Field(default=None, ge=0, le=100)
+    candidate_limit_per_file: int | None = Field(default=None, ge=1, le=50)
 
     @field_validator("root_ids")
     @classmethod
     def _dedupe(cls, v: list[str]) -> list[str]:
         return list(dict.fromkeys(v))
+
+    @field_validator("media_types", "extensions")
+    @classmethod
+    def _dedupe_nonempty(cls, v: list[str] | None) -> list[str] | None:
+        if v is None:
+            return None
+        deduped = list(dict.fromkeys(v))
+        return deduped or None
+
+    @field_validator("extensions")
+    @classmethod
+    def _normalize_extensions(cls, v: list[str] | None) -> list[str] | None:
+        if v is None:
+            return None
+        return list(dict.fromkeys(e.lower().lstrip(".") for e in v))
 
 
 class JobRootOut(BaseModel):
@@ -101,6 +124,7 @@ class JobOut(BaseModel):
     progress: dict[str, Any]
     message: str | None
     roots: list[JobRootOut] = Field(default_factory=list)
+    filters: dict[str, Any] = Field(default_factory=dict)
 
 
 class ScanErrorOut(BaseModel):

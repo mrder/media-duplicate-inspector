@@ -126,6 +126,38 @@ def _save_progress(session_local, job_id: str, progress: ProgressState, stage: s
         db.commit()
 
 
+@dataclass
+class JobFilters:
+    """Pro-Job-Filter (docs/04): schränken nur ein, was *dieser* Job neu
+    inventarisiert/bewertet. Bereits indexierte Dateien aus früheren Scans
+    bleiben unabhängig davon Teil des Gesamtindex (Hashing/Namensabgleich
+    sehen weiterhin den vollständigen Bestand, nicht nur diesen Job)."""
+
+    media_types: set[str] | None = None
+    extensions: set[str] | None = None
+    min_size_bytes: int | None = None
+    name_threshold: int | None = None
+    candidate_limit_per_file: int | None = None
+
+
+def _load_job_filters(options_json: str | None) -> JobFilters:
+    try:
+        opts = json.loads(options_json or "{}")
+    except (TypeError, ValueError):
+        opts = {}
+    if not isinstance(opts, dict):
+        opts = {}
+    media_types = opts.get("media_types")
+    extensions = opts.get("extensions")
+    return JobFilters(
+        media_types=set(media_types) if media_types else None,
+        extensions={e.lower().lstrip(".") for e in extensions} if extensions else None,
+        min_size_bytes=opts.get("min_size_bytes"),
+        name_threshold=opts.get("name_threshold"),
+        candidate_limit_per_file=opts.get("candidate_limit_per_file"),
+    )
+
+
 def _log_error(db: Session, job_id: str, root_id: str | None, relative_path: str | None,
                 stage: str, code: str, message: str) -> None:
     db.add(
@@ -141,8 +173,9 @@ def _log_error(db: Session, job_id: str, root_id: str | None, relative_path: str
 
 
 def _discover_root(session_local, job_id: str, root: Root, checker: CooperativeChecker,
-                    progress: ProgressState) -> str:
+                    progress: ProgressState, filters: JobFilters | None = None) -> str:
     """Läuft über eine Root und aktualisiert files. Rückgabe: completeness-Status."""
+    filters = filters or JobFilters()
     from app.path_safety import PathSafetyError, safe_walk, validate_root_is_usable
 
     try:
@@ -170,6 +203,13 @@ def _discover_root(session_local, job_id: str, root: Root, checker: CooperativeC
                 seen_relative_paths.add(rel_path)
                 sig = stat_signature(st.st_size, st.st_mtime_ns)
                 extension = Path(name).suffix.lstrip(".").lower()
+                media_type = classify(extension)
+                if filters.media_types is not None and media_type not in filters.media_types:
+                    continue
+                if filters.extensions is not None and extension not in filters.extensions:
+                    continue
+                if filters.min_size_bytes is not None and st.st_size < filters.min_size_bytes:
+                    continue
                 with session_local() as db:
                     existing = (
                         db.query(File)
@@ -189,7 +229,7 @@ def _discover_root(session_local, job_id: str, root: Root, checker: CooperativeC
                                 dev=_safe_bigint(getattr(st, "st_dev", None)),
                                 nlink=_safe_bigint(getattr(st, "st_nlink", None)),
                                 extension=extension,
-                                media_type=classify(extension),
+                                media_type=media_type,
                                 state="active",
                                 stat_signature=sig,
                                 is_empty=(st.st_size == 0),
@@ -630,7 +670,7 @@ def _name_match_evidence(result: NameMatchResult) -> list[dict]:
     return evidence
 
 
-def _match_names(session_local, job_id: str) -> None:
+def _match_names(session_local, job_id: str, filters: JobFilters | None = None) -> None:
     """Namensbasierte Kandidaten-Paare bilden (Phase B, Slice 2).
 
     Bewusst keine transitive Gruppierung (docs/02 §3): jedes Paar wird
@@ -645,7 +685,12 @@ def _match_names(session_local, job_id: str) -> None:
     einem Menschen geprüft (Review-Status != "open"), wird die neue Bewertung
     nicht stillschweigend über die alte geschrieben — stattdessen wird das
     bestehende Review als `stale` markiert, damit die Änderung sichtbar auffällt.
+
+    `filters.name_threshold`/`filters.candidate_limit_per_file` überschreiben,
+    nur für diesen Job, die sonst admin-/config-weiten Schwellen (docs/04:
+    Pro-Job-Filter `name_threshold`/`candidate_limit_per_file`).
     """
+    filters = filters or JobFilters()
     settings = get_settings()
     scan = settings.scan
 
@@ -653,6 +698,10 @@ def _match_names(session_local, job_id: str) -> None:
 
     with session_local() as db:
         candidate_min_score, strong_min_score, top_k, max_pairs = _effective_name_thresholds(db, scan)
+        if filters.name_threshold is not None:
+            candidate_min_score = filters.name_threshold
+        if filters.candidate_limit_per_file is not None:
+            top_k = filters.candidate_limit_per_file
 
         rows = (
             db.query(File, Media)
@@ -800,6 +849,7 @@ def run_job_sync(job_id: str) -> None:
         job_roots = db.query(JobRoot).filter(JobRoot.job_id == job_id).all()
         root_ids = [jr.root_id for jr in job_roots]
         profile = job.profile
+        filters = _load_job_filters(job.options_json)
         db.commit()
 
     final_state = "completed"
@@ -809,7 +859,7 @@ def run_job_sync(job_id: str) -> None:
             roots = db.query(Root).filter(Root.id.in_(root_ids), Root.enabled.is_(True)).all()
         any_partial = False
         for root in roots:
-            completeness = _discover_root(session_local, job_id, root, checker, progress)
+            completeness = _discover_root(session_local, job_id, root, checker, progress, filters)
             if completeness != "complete":
                 any_partial = True
             with session_local() as db:
@@ -835,7 +885,7 @@ def run_job_sync(job_id: str) -> None:
             _extract_metadata(session_local, job_id, checker, progress)
 
             _save_progress(session_local, job_id, progress, stage="name_match")
-            _match_names(session_local, job_id)
+            _match_names(session_local, job_id, filters)
 
             _save_progress(session_local, job_id, progress, stage="report")
         elif profile == "name_only":
@@ -846,7 +896,7 @@ def run_job_sync(job_id: str) -> None:
             _extract_metadata(session_local, job_id, checker, progress)
 
             _save_progress(session_local, job_id, progress, stage="name_match")
-            _match_names(session_local, job_id)
+            _match_names(session_local, job_id, filters)
 
             _save_progress(session_local, job_id, progress, stage="report")
         else:

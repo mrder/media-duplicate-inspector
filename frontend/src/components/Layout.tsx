@@ -8,6 +8,7 @@ const NAV_ITEMS = [
   { to: "/scans", label: "Scans" },
   { to: "/dateien", label: "Dateien" },
   { to: "/treffer", label: "Treffer" },
+  { to: "/berichte", label: "Berichte" },
   { to: "/einstellungen", label: "Einstellungen" },
 ];
 

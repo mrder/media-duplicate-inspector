@@ -15,10 +15,10 @@ def _make_root_row(db, label, path, enabled=True):
     return root
 
 
-def _make_job(db, root_ids, profile="exact"):
+def _make_job(db, root_ids, profile="exact", options_json=None):
     from app.models import Job, JobRoot
 
-    job = Job(profile=profile, state="queued", stage="discover")
+    job = Job(profile=profile, state="queued", stage="discover", options_json=options_json or "{}")
     db.add(job)
     db.flush()
     for rid in root_ids:
@@ -345,6 +345,93 @@ def test_name_only_profile_skips_hashing_but_finds_name_candidates(app_env):
         assert db.query(MatchRecord).filter(MatchRecord.method == "full_hash").count() == 0
 
 
+def test_job_filters_limit_what_gets_newly_indexed(app_env):
+    """Pro-Job-Filter (docs/04): media_types/extensions/min_size_bytes schränken
+    nur ein, was *dieser* Job neu inventarisiert — kein Effekt auf Dateien, die
+    der Filter nicht treffen darf, nie ein falsches "missing"."""
+    import json
+
+    from app.db import get_sessionmaker
+    from app.models import File
+    from app.scanner import run_job_sync
+
+    scan_base = app_env["scan_base"]
+    root_dir = scan_base / "gemischt"
+    root_dir.mkdir()
+    (root_dir / "video.mkv").write_bytes(b"x" * 2000)
+    (root_dir / "bild.jpg").write_bytes(b"y" * 2000)
+    (root_dir / "klein.mkv").write_bytes(b"z" * 10)
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = _make_root_row(db, "Gemischt", root_dir)
+        root_id = root.id
+        job1 = _make_job(
+            db,
+            [root_id],
+            profile="inventory",
+            options_json=json.dumps({"media_types": ["video"], "min_size_bytes": 1000}),
+        )
+        job1_id = job1.id
+    run_job_sync(job1_id)
+
+    with session_local() as db:
+        files = {f.relative_path: f for f in db.query(File).all()}
+        # Nur video.mkv passt (video + >=1000 Bytes); bild.jpg (falsche Medienart)
+        # und klein.mkv (zu klein) werden von diesem Job gar nicht erst indexiert.
+        assert set(files.keys()) == {"video.mkv"}
+
+    # Zweiter Job ohne Filter: indexiert auch die vorher ausgeklammerten Dateien
+    # neu, OHNE dass video.mkv währenddessen fälschlich "missing" war.
+    with session_local() as db:
+        job2 = _make_job(db, [root_id], profile="inventory")
+        job2_id = job2.id
+    run_job_sync(job2_id)
+
+    with session_local() as db:
+        files = {f.relative_path: f for f in db.query(File).all()}
+        assert set(files.keys()) == {"video.mkv", "bild.jpg", "klein.mkv"}
+        assert all(f.state == "active" for f in files.values())
+
+
+def test_job_filters_do_not_mark_previously_indexed_files_missing(app_env):
+    """Eine Datei, die ein früherer (ungefilterter) Job bereits indexiert hat,
+    darf durch den engeren Filter eines späteren Jobs nicht als 'missing'
+    markiert werden — sie wurde ja nur nicht erneut angefasst, nicht gelöscht."""
+    import json
+
+    from app.db import get_sessionmaker
+    from app.models import File
+    from app.scanner import run_job_sync
+
+    scan_base = app_env["scan_base"]
+    root_dir = scan_base / "gemischt2"
+    root_dir.mkdir()
+    (root_dir / "video.mkv").write_bytes(b"x" * 2000)
+    (root_dir / "bild.jpg").write_bytes(b"y" * 2000)
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = _make_root_row(db, "Gemischt2", root_dir)
+        root_id = root.id
+        job1 = _make_job(db, [root_id], profile="inventory")
+        job1_id = job1.id
+    run_job_sync(job1_id)
+
+    with session_local() as db:
+        assert {f.relative_path for f in db.query(File).all()} == {"video.mkv", "bild.jpg"}
+        job2 = _make_job(
+            db, [root_id], profile="inventory", options_json=json.dumps({"media_types": ["video"]})
+        )
+        job2_id = job2.id
+    run_job_sync(job2_id)
+
+    with session_local() as db:
+        files = {f.relative_path: f for f in db.query(File).all()}
+        assert files["bild.jpg"].state == "active", "darf nicht fälschlich missing werden"
+        assert files["video.mkv"].state == "active"
+
+
 def test_rerun_is_idempotent(app_env):
     from app.db import get_sessionmaker
     from app.models import File, Group, MatchRecord
@@ -550,6 +637,38 @@ def test_name_match_stage_is_idempotent_on_rerun(app_env):
 
     with session_local() as db:
         assert db.query(MatchRecord).filter(MatchRecord.method == "name_fuzzy").count() == 1
+
+
+def test_job_name_threshold_overrides_global_setting(app_env):
+    """Pro-Job-Filter `name_threshold` (docs/04) überschreibt für diesen Job die
+    sonst admin-/config-weite Mindest-Ähnlichkeit — hier so hoch gesetzt, dass
+    das sonst gefundene Paar nicht mehr als Kandidat auftaucht."""
+    import json
+
+    from app.db import get_sessionmaker
+    from app.models import MatchRecord
+    from app.scanner import run_job_sync
+
+    scan_base = app_env["scan_base"]
+    root_dir = scan_base / "filme7"
+    root_dir.mkdir()
+    (root_dir / "Interstellar.2014.mkv").write_bytes(b"a" * 1000)
+    (root_dir / "Interstellar2.2014.mkv").write_bytes(b"b" * 1000)
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = _make_root_row(db, "Filme7", root_dir)
+        root_id = root.id
+        job = _make_job(
+            db, [root_id], profile="name_only", options_json=json.dumps({"name_threshold": 97})
+        )
+        job_id = job.id
+    run_job_sync(job_id)
+
+    with session_local() as db:
+        # "interstellar" vs "interstellar2" scort 96 (siehe app.name_matcher) —
+        # mit dem auf 97 angehobenen Job-Schwellenwert kein Kandidat mehr.
+        assert db.query(MatchRecord).filter(MatchRecord.method == "name_fuzzy").count() == 0
 
 
 def test_name_match_refreshes_when_inputs_change(app_env):
