@@ -485,3 +485,40 @@ Nutzerwunsch: "Phase E weiter vorbereiten", konkret zuerst "Job-/Log-Limits + In
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
 | 28.12.2026 | Phase E, Teil 1: Joblog-Grenze (`job_retention_days`) + SQLite-Indexwartung (VACUUM), Hintergrundtask + Admin-API + Einstellungen-UI | pytest 173/4 skipped (8 neue Tests), ruff clean, tsc+Build grün, Browser-E2E (Frist-Änderung persistiert, manueller Lauf, Drosselung bestätigt) | Ausschlussfenster für Scan-Startzeiten noch offen (eigenes Phase-E-Teilstück) |
+
+## Phase E, Teil 3: Backup/Upgrade/Rollback zu einer Betriebsanleitung gebündelt (28.12.2026)
+
+Drittes der vier Phase-E-Teilstücke (docs/06: "Dokumentiertes Upgrade/
+Backup/Rollback"). Vorher nur verstreut als einzelne Migrations-IDs in
+den jeweiligen Feature-Abschnitten dieser Datei.
+
+**Neues Dokument [`docs/09_BETRIEB_UPGRADE_BACKUP.md`](docs/09_BETRIEB_UPGRADE_BACKUP.md):**
+- Backup: was gesichert werden muss (`MDI_DATA_DIR`: SQLite-DB + `secrets/`
+  + optionale `config.yml`); zwei konkrete Wege — Container kurz stoppen
+  und kopieren (einfach, sicher, konsistenter WAL-Checkpoint) oder
+  `VACUUM INTO` ohne Ausfallzeit (über Pythons eingebautes `sqlite3`-Modul
+  im Container, da das Image keine eigene `sqlite3`-CLI installiert hat).
+- Upgrade: `docker compose pull && up -d`, Entrypoint führt
+  `alembic upgrade head` automatisch vor dem API-Start aus; empfohlene
+  Reihenfolge Backup → Upgrade → `/api/v1/health` prüfen.
+- Rollback: der eigentliche Mechanismus ist der von `docker-publish.yml`
+  automatisch vergebene `sha-<kurzer-commit-sha>`-Image-Tag (nicht
+  `APP_VERSION`, die nicht bei jeder Änderung angehoben wird) — Image auf
+  einen älteren `sha-...`-Tag zurücksetzen genügt, **solange** seitdem nur
+  additive Migrationen liefen. Vollständige Migrationskette (`alembic
+  history`) als Referenztabelle dokumentiert: aktuell ist jede Migration
+  additiv bis auf die letzte (reine Spaltenumbenennung, keine
+  Datenverluste) — reiner Image-Rollback ist nach heutigem Stand also
+  immer sicher. Für den hypothetischen Fall einer künftigen destruktiven
+  Migration: Restore aus dem Backup statt `alembic downgrade`, da eine
+  `downgrade()`-Funktion nicht automatisch verlustfrei ist, wenn
+  zwischenzeitlich Daten in die betroffene Spalte geschrieben wurden.
+
+**Bewusste Abgrenzung:** Backup-Zeitplan/-Rotation bleibt Host-Sache
+(Cron/Unraid-Plugin), keine App-Funktion; PostgreSQL-Migration und
+Root-Mapping-Assistent sind eigene, noch offene Phase-E-Teilstücke.
+
+### Entwicklungsprotokoll (Fortsetzung 14)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 28.12.2026 | Phase E, Teil 3: Backup/Upgrade/Rollback zu `docs/09_BETRIEB_UPGRADE_BACKUP.md` gebündelt (Backup-Wege, Upgrade-Reihenfolge, Image-Tag-Rollback, vollständige Migrationskette als Referenz) | Dokumentation, gegen tatsächliches Entrypoint-/Dockerfile-Verhalten geprüft (kein `sqlite3`-CLI im Image, `python -m alembic` wie im Entrypoint) | Root-Mapping-Assistent und 10k/100k-Benchmark noch offen |

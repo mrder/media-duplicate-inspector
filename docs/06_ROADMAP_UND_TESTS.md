@@ -43,6 +43,14 @@ Alle Phasen sind geplant. Funktionsumfang stufenweise liefern, jeder Meilenstein
 - Dokumentiertes Upgrade/Backup/Rollback, Docker-Image/Compose, Unraid-Template (Community Applications Layout nur falls später veröffentlicht), klare Installationsanleitung und Root-Mapping-Assistent.
 - Mehrsprachigkeit und weitergehende Qualitätsprofile, optional PostgreSQL-Migrationsoption, falls tatsächlich nötig.
 
+**Umgesetzt 28.12.2026 (siehe PROJEKTSTATUS.md):** Joblog-Grenze
+(`job_retention_days`) + automatische SQLite-Indexwartung (VACUUM) als
+Hintergrundtask; konsolidierte Betriebsanleitung für Backup/Upgrade/
+Rollback (`docs/09_BETRIEB_UPGRADE_BACKUP.md`), inkl. Referenztabelle der
+vollständigen Migrationskette. Noch offen aus dieser Phase: Ausschlussfenster
+für Scan-Startzeiten, Benachrichtigung, Performance-Benchmark 10k/100k,
+Root-Mapping-Assistent, Mehrsprachigkeit, PostgreSQL-Option.
+
 ## Pflicht-Testmatrix
 | Test | Erwartung |
 |---|---|
