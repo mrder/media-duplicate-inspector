@@ -27,6 +27,10 @@ from app.hashing import HashError, compute_full_hash, compute_partial_hash, stat
 from app.media_type import classify
 from app.metadata_extractor import ALGORITHM_VERSION, MediaResult, extract_image, extract_video_audio
 from app.models import File, Group, GroupMember, Job, JobRoot, MatchRecord, Media, Root, ScanError
+from app.name_matcher import ALGORITHM_VERSION as NAME_MATCH_VERSION
+from app.name_matcher import NameCandidateInput, bucket_key, evaluate_pair
+from app.title_parser import ALGORITHM_VERSION as TITLE_PARSE_VERSION
+from app.title_parser import parse_filename
 
 logger = logging.getLogger("mdi.scanner")
 
@@ -545,6 +549,150 @@ def _build_exact_groups(session_local, job_id: str) -> None:
         db.commit()
 
 
+def _parent_folder_name(relative_path: str) -> str | None:
+    parts = relative_path.replace("\\", "/").rsplit("/", 1)
+    return parts[0].rsplit("/", 1)[-1] if len(parts) > 1 else None
+
+
+def _update_title_hints(session_local) -> None:
+    """Titel/Jahr/Edition/Episode für alle Videodateien aktualisieren.
+
+    Reine Zeichenkettenanalyse (kein I/O) -> bewusst ohne Idempotenz-Skip
+    bei jedem Lauf neu berechnet, damit umbenannte Dateien nie veraltete
+    Titelhinweise behalten (anders als die teuren ffprobe/Hash-Stufen).
+    """
+    with session_local() as db:
+        rows = (
+            db.query(File, Media)
+            .join(Media, Media.file_id == File.id)
+            .filter(File.state == "active", File.media_type == "video")
+            .all()
+        )
+        for f, media in rows:
+            filename = f.relative_path.replace("\\", "/").rsplit("/", 1)[-1]
+            parsed = parse_filename(filename, parent_folder=_parent_folder_name(f.relative_path))
+            media.title_guess = parsed.title_guess
+            media.title_guess_source = parsed.title_guess_source
+            media.year_guess = parsed.year_guess
+            media.year_confident = parsed.year_confident
+            media.edition_raw = parsed.edition_raw
+            media.season = parsed.season
+            media.episode = parsed.episode
+            media.episode_is_absolute = parsed.episode_is_absolute
+            media.is_special = parsed.is_special
+            media.name_parse_version = TITLE_PARSE_VERSION
+        db.commit()
+
+
+def _match_names(session_local, job_id: str) -> None:
+    """Namensbasierte Kandidaten-Paare bilden (Phase B, Slice 2).
+
+    Bewusst keine transitive Gruppierung (docs/02 §3): jedes Paar wird
+    einzeln als MatchRecord gespeichert, der Nutzer begutachtet selbst.
+    Bucketierung über das erste Titelwort vermeidet einen globalen
+    O(n²)-Vergleich; Top-K pro Datei und eine Gesamtpaargrenze begrenzen
+    den Aufwand zusätzlich.
+    """
+    settings = get_settings()
+    scan = settings.scan
+
+    _update_title_hints(session_local)
+
+    with session_local() as db:
+        rows = (
+            db.query(File, Media)
+            .join(Media, Media.file_id == File.id)
+            .filter(File.state == "active", File.media_type == "video", Media.title_guess.isnot(None))
+            .all()
+        )
+        inputs = [
+            NameCandidateInput(
+                file_id=f.id,
+                title_guess=media.title_guess,
+                year_guess=media.year_guess,
+                year_confident=bool(media.year_confident),
+                duration_ms=media.duration_ms,
+                season=media.season,
+                episode=media.episode,
+            )
+            for f, media in rows
+        ]
+
+        exact_pairs = {
+            frozenset((m.left_file_id, m.right_file_id))
+            for m in db.query(MatchRecord).filter(MatchRecord.method == "full_hash").all()
+        }
+
+        buckets: dict[str, list[NameCandidateInput]] = {}
+        for item in inputs:
+            key = bucket_key(item.title_guess)
+            if key is None:
+                continue
+            buckets.setdefault(key, []).append(item)
+
+        existing_pairs = {
+            (m.left_file_id, m.right_file_id)
+            for m in db.query(MatchRecord).filter(MatchRecord.method == "name_fuzzy").all()
+        }
+
+        pair_count = 0
+        candidates_per_file: dict[str, int] = {}
+        for bucket_items in buckets.values():
+            for i in range(len(bucket_items)):
+                for j in range(i + 1, len(bucket_items)):
+                    if pair_count >= scan.name_match_max_pairs:
+                        break
+                    a, b = bucket_items[i], bucket_items[j]
+                    if frozenset((a.file_id, b.file_id)) in exact_pairs:
+                        continue
+                    if candidates_per_file.get(a.file_id, 0) >= scan.name_match_top_k:
+                        continue
+                    if candidates_per_file.get(b.file_id, 0) >= scan.name_match_top_k:
+                        continue
+                    left_id, right_id = sorted([a.file_id, b.file_id])
+                    if (left_id, right_id) in existing_pairs:
+                        continue
+                    left, right = (a, b) if a.file_id == left_id else (b, a)
+                    result = evaluate_pair(
+                        left,
+                        right,
+                        candidate_min_score=scan.name_candidate_min_score,
+                        strong_min_score=scan.name_strong_min_score,
+                    )
+                    if result is None:
+                        continue
+                    pair_count += 1
+                    candidates_per_file[a.file_id] = candidates_per_file.get(a.file_id, 0) + 1
+                    candidates_per_file[b.file_id] = candidates_per_file.get(b.file_id, 0) + 1
+                    evidence = [
+                        {"type": "name_score", "relation": "similar", "value": result.name_score},
+                        {"type": "evidence_coverage", "relation": "coverage", "value": result.evidence_coverage},
+                    ]
+                    if result.year_match is not None:
+                        evidence.append({"type": "year_match", "relation": "similar", "value": result.year_match})
+                    if result.duration_match is not None:
+                        evidence.append(
+                            {"type": "duration_match", "relation": "similar", "value": result.duration_match}
+                        )
+                    db.add(
+                        MatchRecord(
+                            left_file_id=left_id,
+                            right_file_id=right_id,
+                            method="name_fuzzy",
+                            algorithm_version=NAME_MATCH_VERSION,
+                            category=result.category,
+                            evidence_json=json.dumps(evidence, ensure_ascii=False),
+                            conflicts_json=json.dumps(result.conflicts, ensure_ascii=False),
+                        )
+                    )
+                    existing_pairs.add((left_id, right_id))
+                if pair_count >= scan.name_match_max_pairs:
+                    break
+            if pair_count >= scan.name_match_max_pairs:
+                break
+        db.commit()
+
+
 def run_job_sync(job_id: str) -> None:
     session_local = get_sessionmaker()
     checker = CooperativeChecker(session_local, job_id)
@@ -595,6 +743,9 @@ def run_job_sync(job_id: str) -> None:
 
             _save_progress(session_local, job_id, progress, stage="metadata")
             _extract_metadata(session_local, job_id, checker, progress)
+
+            _save_progress(session_local, job_id, progress, stage="name_match")
+            _match_names(session_local, job_id)
 
             _save_progress(session_local, job_id, progress, stage="report")
         else:

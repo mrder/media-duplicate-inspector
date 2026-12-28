@@ -141,6 +141,15 @@ class MediaOut(BaseModel):
     sample_rate_hz: int | None
     lossless: bool | None
     extracted_at: datetime
+    title_guess: str | None = None
+    title_guess_source: str | None = None
+    year_guess: int | None = None
+    year_confident: bool | None = None
+    edition_raw: str | None = None
+    season: int | None = None
+    episode: int | None = None
+    episode_is_absolute: bool | None = None
+    is_special: bool | None = None
 
 
 class FileOut(BaseModel):
@@ -177,6 +186,10 @@ class MatchOut(BaseModel):
     id: str
     left_file_id: str
     right_file_id: str
+    left_relative_path: str
+    left_root_label: str
+    right_relative_path: str
+    right_root_label: str
     method: str
     algorithm_version: str
     category: str

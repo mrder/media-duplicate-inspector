@@ -72,6 +72,15 @@ def _media_to_out(media: Media) -> MediaOut:
         sample_rate_hz=media.sample_rate_hz,
         lossless=media.lossless,
         extracted_at=media.extracted_at,
+        title_guess=media.title_guess,
+        title_guess_source=media.title_guess_source,
+        year_guess=media.year_guess,
+        year_confident=media.year_confident,
+        edition_raw=media.edition_raw,
+        season=media.season,
+        episode=media.episode,
+        episode_is_absolute=media.episode_is_absolute,
+        is_special=media.is_special,
     )
 
 
@@ -104,11 +113,26 @@ def file_to_out(
     )
 
 
-def match_to_out(m) -> MatchOut:  # noqa: ANN001
+def match_to_out(db: Session, m, file_summaries: dict[str, tuple[str, str]] | None = None) -> MatchOut:  # noqa: ANN001
+    def _summary(file_id: str) -> tuple[str, str]:
+        if file_summaries is not None and file_id in file_summaries:
+            return file_summaries[file_id]
+        f = db.get(File, file_id)
+        if f is None:
+            return ("?", "?")
+        root = db.get(Root, f.root_id)
+        return (f.relative_path, root.label if root else "?")
+
+    left_path, left_label = _summary(m.left_file_id)
+    right_path, right_label = _summary(m.right_file_id)
     return MatchOut(
         id=m.id,
         left_file_id=m.left_file_id,
         right_file_id=m.right_file_id,
+        left_relative_path=left_path,
+        left_root_label=left_label,
+        right_relative_path=right_path,
+        right_root_label=right_label,
         method=m.method,
         algorithm_version=m.algorithm_version,
         category=m.category,
@@ -117,6 +141,13 @@ def match_to_out(m) -> MatchOut:  # noqa: ANN001
         evaluated_at=m.evaluated_at,
         stale=m.stale,
     )
+
+
+def build_file_summaries(db: Session, file_ids: list[str]) -> dict[str, tuple[str, str]]:
+    """Pfad/Root-Label gebündelt für mehrere Dateien laden (kein N+1)."""
+    files = db.query(File).filter(File.id.in_(file_ids)).all()
+    root_labels = {r.id: r.label for r in db.query(Root).all()}
+    return {f.id: (f.relative_path, root_labels.get(f.root_id, "?")) for f in files}
 
 
 def job_to_out(db: Session, job) -> JobOut:  # noqa: ANN001

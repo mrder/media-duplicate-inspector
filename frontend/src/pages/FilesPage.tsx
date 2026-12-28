@@ -299,6 +299,34 @@ export default function FilesPage() {
                       <td>Container</td>
                       <td>{selected.media.container ?? "—"}</td>
                     </tr>
+                    {selected.media.title_guess && (
+                      <tr>
+                        <td>Titel (erkannt)</td>
+                        <td>
+                          {selected.media.title_guess}
+                          {selected.media.year_guess ? ` (${selected.media.year_guess})` : ""}
+                          <span className="faint" style={{ marginLeft: 6 }}>
+                            — {selected.media.title_guess_source === "parent_folder" ? "aus Ordnername" : "aus Dateiname"},
+                            unbestätigt
+                          </span>
+                        </td>
+                      </tr>
+                    )}
+                    {selected.media.edition_raw && (
+                      <tr>
+                        <td>Edition (Hinweis)</td>
+                        <td>{selected.media.edition_raw}</td>
+                      </tr>
+                    )}
+                    {selected.media.season !== null && selected.media.episode !== null && (
+                      <tr>
+                        <td>Staffel/Episode</td>
+                        <td>
+                          S{String(selected.media.season).padStart(2, "0")}E{String(selected.media.episode).padStart(2, "0")}
+                          {selected.media.is_special ? " (Special)" : ""}
+                        </td>
+                      </tr>
+                    )}
                   </>
                 )}
                 {selected.media.kind === "image" && (

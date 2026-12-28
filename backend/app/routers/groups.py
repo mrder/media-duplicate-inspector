@@ -118,7 +118,7 @@ def get_group(group_id: str, db: Session = Depends(get_db), _user: User = Depend
             for m in members
             if m.file_id in files_by_id
         ],
-        matches=[match_to_out(m) for m in matches],
+        matches=[match_to_out(db, m) for m in matches],
         review=ReviewOut(
             target_type="group",
             target_id=group_id,

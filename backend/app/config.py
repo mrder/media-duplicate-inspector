@@ -49,6 +49,10 @@ class ScanLimits:
     ffprobe_timeout_seconds: int = 20
     ffprobe_max_output_bytes: int = 2 * 1024 * 1024
     max_image_pixels: int = 64_000_000
+    name_candidate_min_score: int = 70
+    name_strong_min_score: int = 90
+    name_match_top_k: int = 5
+    name_match_max_pairs: int = 20_000
     default_exclude_globs: list[str] = field(
         default_factory=lambda: [
             "**/appdata/**",
@@ -150,6 +154,10 @@ def get_settings() -> Settings:
             ),
             ffprobe_max_output_bytes=int(scan_cfg.get("ffprobe_max_output_bytes", 2 * 1024 * 1024)),
             max_image_pixels=int(scan_cfg.get("max_image_pixels", 64_000_000)),
+            name_candidate_min_score=int(scan_cfg.get("name_candidate_min_score", 70)),
+            name_strong_min_score=int(scan_cfg.get("name_strong_min_score", 90)),
+            name_match_top_k=int(scan_cfg.get("name_match_top_k", 5)),
+            name_match_max_pairs=int(scan_cfg.get("name_match_max_pairs", 20_000)),
             default_exclude_globs=list(
                 scan_cfg.get(
                     "exclude_globs",

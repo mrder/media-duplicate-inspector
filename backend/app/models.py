@@ -150,6 +150,20 @@ class Media(Base):
     status: Mapped[str] = mapped_column(String(16), default="ok")  # ok|error|unsupported
     error_message: Mapped[str | None] = mapped_column(Text)
 
+    # Titel-/Jahr-/Edition-/Episodenerkennung (Phase B, Slice 2, nur Video
+    # vorerst) — unabhängig von der technischen Extraktion versioniert, da
+    # sich die Parsing-Heuristik separat weiterentwickeln kann.
+    title_guess: Mapped[str | None] = mapped_column(String(256))
+    title_guess_source: Mapped[str | None] = mapped_column(String(16))  # filename|parent_folder
+    year_guess: Mapped[int | None] = mapped_column(Integer)
+    year_confident: Mapped[bool | None] = mapped_column(Boolean)
+    edition_raw: Mapped[str | None] = mapped_column(String(64))
+    season: Mapped[int | None] = mapped_column(Integer)
+    episode: Mapped[int | None] = mapped_column(Integer)
+    episode_is_absolute: Mapped[bool | None] = mapped_column(Boolean)
+    is_special: Mapped[bool | None] = mapped_column(Boolean)
+    name_parse_version: Mapped[str | None] = mapped_column(String(16))
+
 
 class Job(Base):
     __tablename__ = "jobs"

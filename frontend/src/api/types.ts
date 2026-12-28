@@ -100,6 +100,15 @@ export interface MediaInfo {
   sample_rate_hz: number | null;
   lossless: boolean | null;
   extracted_at: string;
+  title_guess: string | null;
+  title_guess_source: "filename" | "parent_folder" | null;
+  year_guess: number | null;
+  year_confident: boolean | null;
+  edition_raw: string | null;
+  season: number | null;
+  episode: number | null;
+  episode_is_absolute: boolean | null;
+  is_special: boolean | null;
 }
 
 export interface FileEntry {
@@ -142,6 +151,10 @@ export interface MatchEntry {
   id: string;
   left_file_id: string;
   right_file_id: string;
+  left_relative_path: string;
+  left_root_label: string;
+  right_relative_path: string;
+  right_root_label: string;
   method: string;
   algorithm_version: string;
   category: string;
@@ -149,6 +162,11 @@ export interface MatchEntry {
   conflicts: Evidence[];
   evaluated_at: string;
   stale: boolean;
+}
+
+export interface MatchesPageData {
+  items: MatchEntry[];
+  page: PageMeta;
 }
 
 export interface GroupEntry {

@@ -1,12 +1,204 @@
 import { Fragment, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, exportUrl } from "../api/client";
-import type { GroupDetail, GroupEntry, GroupsPage } from "../api/types";
+import type { GroupDetail, GroupEntry, GroupsPage, MatchEntry, MatchesPageData } from "../api/types";
 import { EmptyState, ErrorBanner, LoadingState, StatusBadge } from "../components/Feedback";
 import CompareMatrix from "../components/CompareMatrix";
 import { formatBytes } from "../utils/format";
 
 const PAGE_SIZE = 20;
+
+const CATEGORY_LABELS: Record<string, string> = {
+  name_strong: "Starker Namenshinweis",
+  name_candidate: "Kandidat",
+  name_hint: "Nur Namenshinweis",
+  name_conflict: "Konflikt",
+};
+
+const EVIDENCE_LABELS: Record<string, string> = {
+  name_score: "Namensähnlichkeit",
+  year_match: "Jahr-Abgleich",
+  duration_match: "Dauer-Abgleich",
+  evidence_coverage: "Belegabdeckung",
+};
+
+function PairReviewForm({ match, onSaved }: { match: MatchEntry; onSaved: () => void }) {
+  const [status, setStatus] = useState("open");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save() {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.put(`/reviews/pair/${match.id}`, { status, note, chosen_keep_file_ids: [] });
+      onSaved();
+    } catch (err) {
+      setError(err instanceof ApiError ? String(err.detail) : "Review konnte nicht gespeichert werden.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+      {error && <span className="error-banner">{error}</span>}
+      <select value={status} onChange={(e) => setStatus(e.target.value)}>
+        <option value="open">Offen</option>
+        <option value="reviewed">Geprüft</option>
+        <option value="intentional_variant">Absichtliche Variante</option>
+        <option value="not_duplicate">Kein Duplikat</option>
+      </select>
+      <input
+        placeholder="Notiz (optional)"
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        style={{ flex: 1, minWidth: 160 }}
+      />
+      <button className="btn btn-secondary btn-small" disabled={busy} onClick={() => void save()}>
+        {busy ? "Speichert…" : "Review speichern"}
+      </button>
+    </div>
+  );
+}
+
+function NameCandidatesCard() {
+  const [category, setCategory] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [compareIds, setCompareIds] = useState<string[] | null>(null);
+  const queryClient = useQueryClient();
+
+  const matchesQuery = useQuery({
+    queryKey: ["name-matches", category, offset],
+    queryFn: () =>
+      api.get<MatchesPageData>("/matches", {
+        method: "name_fuzzy",
+        category: category || undefined,
+        sort_direction: "desc",
+        limit: PAGE_SIZE,
+        offset,
+      }),
+  });
+
+  const page = matchesQuery.data?.page;
+  const items = matchesQuery.data?.items ?? [];
+
+  return (
+    <div className="card" style={{ marginTop: 20 }}>
+      <p className="section-title">Kandidaten (Namensähnlichkeit)</p>
+      <p className="faint" style={{ marginTop: -6, marginBottom: 10 }}>
+        Keine exakten Duplikate — nur ähnliche Namen (und, wo vorhanden, Jahr/Dauer) als Hinweis. Kein einzelner
+        "Übereinstimmungs-Prozentwert": jede Achse wird getrennt ausgewiesen. Gruppen werden hier bewusst nicht
+        gebildet, jedes Paar ist ein eigener Beleg.
+      </p>
+      <div className="toolbar" style={{ marginBottom: 10 }}>
+        <div className="field" style={{ marginBottom: 0 }}>
+          <label htmlFor="cand-category">Kategorie</label>
+          <select
+            id="cand-category"
+            value={category}
+            onChange={(e) => {
+              setCategory(e.target.value);
+              setOffset(0);
+            }}
+          >
+            <option value="">Alle</option>
+            <option value="name_strong">Starker Namenshinweis</option>
+            <option value="name_candidate">Kandidat</option>
+            <option value="name_hint">Nur Namenshinweis</option>
+            <option value="name_conflict">Konflikt</option>
+          </select>
+        </div>
+      </div>
+
+      {matchesQuery.error && <ErrorBanner error={matchesQuery.error} />}
+      {matchesQuery.isLoading && <LoadingState />}
+      {matchesQuery.data && items.length === 0 && (
+        <EmptyState>Keine Namens-Kandidaten gefunden (oder noch kein Scan mit Metadatenstufe gelaufen).</EmptyState>
+      )}
+
+      {items.length > 0 && (
+        <div className="table-scroll">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Datei A</th>
+                <th>Datei B</th>
+                <th>Kategorie</th>
+                <th>Belege</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((m) => (
+                <Fragment key={m.id}>
+                  <tr>
+                    <td className="path" title={m.left_relative_path}>
+                      {m.left_root_label}/{m.left_relative_path}
+                    </td>
+                    <td className="path" title={m.right_relative_path}>
+                      {m.right_root_label}/{m.right_relative_path}
+                    </td>
+                    <td>
+                      <span className={`badge ${m.category === "name_conflict" ? "warn" : m.category === "name_strong" ? "ok" : ""}`}>
+                        {CATEGORY_LABELS[m.category] ?? m.category}
+                      </span>
+                    </td>
+                    <td className="faint">
+                      {m.evidence.map((e) => `${EVIDENCE_LABELS[e.type] ?? e.type}: ${e.value}`).join(" · ")}
+                      {m.conflicts.length > 0 && (
+                        <span style={{ marginLeft: 6 }}>
+                          {m.conflicts.map((c) => `⚠ ${c.type}`).join(", ")}
+                        </span>
+                      )}
+                    </td>
+                    <td>
+                      <button
+                        className="btn btn-secondary btn-small"
+                        onClick={() => setCompareIds([m.left_file_id, m.right_file_id])}
+                      >
+                        Vergleichen
+                      </button>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td colSpan={5} style={{ paddingTop: 0 }}>
+                      <PairReviewForm
+                        match={m}
+                        onSaved={() => void queryClient.invalidateQueries({ queryKey: ["name-matches"] })}
+                      />
+                    </td>
+                  </tr>
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {page && page.total > PAGE_SIZE && (
+        <div className="toolbar" style={{ marginTop: 12 }}>
+          <button className="btn btn-secondary" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>
+            Zurück
+          </button>
+          <span className="muted">
+            {offset + 1}–{Math.min(offset + PAGE_SIZE, page.total)} von {page.total}
+          </span>
+          <button
+            className="btn btn-secondary"
+            disabled={offset + PAGE_SIZE >= page.total}
+            onClick={() => setOffset(offset + PAGE_SIZE)}
+          >
+            Weiter
+          </button>
+        </div>
+      )}
+
+      {compareIds && <CompareMatrix fileIds={compareIds} onClose={() => setCompareIds(null)} />}
+    </div>
+  );
+}
 
 function ReviewForm({ group, onSaved }: { group: GroupDetail; onSaved: () => void }) {
   const [status, setStatus] = useState(group.review?.status ?? "open");
@@ -297,6 +489,8 @@ export default function MatchesPage() {
       {compareOpen && selected.size >= 2 && (
         <CompareMatrix fileIds={Array.from(selected)} onClose={() => setCompareOpen(false)} />
       )}
+
+      <NameCandidatesCard />
     </div>
   );
 }

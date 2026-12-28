@@ -8,7 +8,7 @@ from app.db import get_db
 from app.models import MatchRecord, User
 from app.schemas import PageMeta
 from app.security import get_current_user
-from app.serializers import match_to_out
+from app.serializers import build_file_summaries, match_to_out
 
 router = APIRouter(prefix="/api/v1/matches", tags=["matches"])
 
@@ -32,7 +32,9 @@ def list_matches(
         q = q.filter(MatchRecord.method == method)
     total = q.count()
     rows = q.order_by(MatchRecord.evaluated_at.desc()).offset(offset).limit(limit).all()
+    file_ids = list({m.left_file_id for m in rows} | {m.right_file_id for m in rows})
+    summaries = build_file_summaries(db, file_ids)
     return {
-        "items": [match_to_out(m).model_dump() for m in rows],
+        "items": [match_to_out(db, m, summaries).model_dump() for m in rows],
         "page": PageMeta(total=total, limit=limit, offset=offset).model_dump(),
     }

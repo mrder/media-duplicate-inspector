@@ -439,3 +439,85 @@ def test_metadata_stage_video_audio_fails_gracefully_without_ffprobe_or_logs_err
         assert media is not None
         assert media.status == "error"
         assert media.error_message
+
+
+def test_name_match_stage_finds_candidate_between_similarly_named_video_files(app_env):
+    from app.db import get_sessionmaker
+    from app.models import File, MatchRecord, Media
+    from app.scanner import run_job_sync
+
+    scan_base = app_env["scan_base"]
+    root_dir = scan_base / "filme2"
+    root_dir.mkdir()
+    (root_dir / "Interstellar.2014.1080p.BluRay.x264-GROUP.mkv").write_bytes(b"fake 1080p content" * 50)
+    (root_dir / "Interstellar.2014.2160p.HEVC-GROUP2.mkv").write_bytes(b"fake 2160p content, different" * 50)
+    (root_dir / "Completely.Unrelated.Show.S01E01.mkv").write_bytes(b"unrelated" * 50)
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = _make_root_row(db, "Filme2", root_dir)
+        job = _make_job(db, [root.id])
+        job_id = job.id
+
+    run_job_sync(job_id)
+
+    with session_local() as db:
+        a = db.query(File).filter(File.relative_path == "Interstellar.2014.1080p.BluRay.x264-GROUP.mkv").first()
+        b = db.query(File).filter(File.relative_path == "Interstellar.2014.2160p.HEVC-GROUP2.mkv").first()
+        assert a is not None and b is not None
+
+        media_a = db.query(Media).filter(Media.file_id == a.id).first()
+        assert media_a.title_guess == "interstellar"
+        assert media_a.year_guess == 2014
+
+        left_id, right_id = sorted([a.id, b.id])
+        match = (
+            db.query(MatchRecord)
+            .filter(
+                MatchRecord.method == "name_fuzzy",
+                MatchRecord.left_file_id == left_id,
+                MatchRecord.right_file_id == right_id,
+            )
+            .first()
+        )
+        assert match is not None
+        assert match.category in ("name_strong", "name_candidate")
+
+        unrelated = db.query(File).filter(File.relative_path == "Completely.Unrelated.Show.S01E01.mkv").first()
+        no_match = (
+            db.query(MatchRecord)
+            .filter(
+                MatchRecord.method == "name_fuzzy",
+                (MatchRecord.left_file_id == unrelated.id) | (MatchRecord.right_file_id == unrelated.id),
+            )
+            .first()
+        )
+        assert no_match is None
+
+
+def test_name_match_stage_is_idempotent_on_rerun(app_env):
+    from app.db import get_sessionmaker
+    from app.models import MatchRecord
+    from app.scanner import run_job_sync
+
+    scan_base = app_env["scan_base"]
+    root_dir = scan_base / "filme3"
+    root_dir.mkdir()
+    (root_dir / "Interstellar.2014.1080p.mkv").write_bytes(b"fake 1080p content" * 50)
+    (root_dir / "Interstellar.2014.2160p.mkv").write_bytes(b"fake 2160p content, different" * 50)
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = _make_root_row(db, "Filme3", root_dir)
+        root_id = root.id
+        job1 = _make_job(db, [root_id])
+        job1_id = job1.id
+    run_job_sync(job1_id)
+
+    with session_local() as db:
+        job2 = _make_job(db, [root_id])
+        job2_id = job2.id
+    run_job_sync(job2_id)
+
+    with session_local() as db:
+        assert db.query(MatchRecord).filter(MatchRecord.method == "name_fuzzy").count() == 1

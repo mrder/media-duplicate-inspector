@@ -158,3 +158,56 @@ def test_full_scan_job_via_api_detects_exact_duplicates(client, app_env):
     assert "text/csv" in resp.headers["content-type"]
     body = resp.text
     assert "original.dat" in body or "kopie.dat" in body
+
+
+def test_full_scan_job_via_api_finds_name_candidate(client, app_env):
+    setup_admin(client)
+    headers = _csrf_headers(client)
+
+    root_dir = app_env["scan_base"] / "filme"
+    root_dir.mkdir()
+    (root_dir / "Interstellar.2014.1080p.BluRay.x264-GROUP.mkv").write_bytes(b"content a" * 300)
+    (root_dir / "Interstellar.2014.2160p.HEVC-GROUP2.mkv").write_bytes(b"content b, different" * 300)
+
+    resp = client.post(
+        "/api/v1/roots",
+        json={"label": "Filme", "container_path": str(root_dir), "enabled": True},
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+    root_id = resp.json()["id"]
+
+    resp = client.post(
+        "/api/v1/jobs", json={"root_ids": [root_id], "profile": "exact"}, headers=headers
+    )
+    assert resp.status_code == 202, resp.text
+    job_id = resp.json()["id"]
+
+    final_state = None
+    for _ in range(100):
+        resp = client.get(f"/api/v1/jobs/{job_id}")
+        state = resp.json()["state"]
+        if state in ("completed", "completed_with_errors", "failed", "canceled"):
+            final_state = state
+            break
+        time.sleep(0.1)
+    assert final_state in ("completed", "completed_with_errors")
+
+    resp = client.get("/api/v1/matches", params={"method": "name_fuzzy"})
+    assert resp.status_code == 200
+    items = resp.json()["items"]
+    assert len(items) == 1
+    match = items[0]
+    assert match["category"] in ("name_strong", "name_candidate")
+    assert "Interstellar" in match["left_relative_path"] or "Interstellar" in match["right_relative_path"]
+    evidence_types = {e["type"] for e in match["evidence"]}
+    assert "name_score" in evidence_types
+
+    # Review eines Namens-Kandidaten-Paares (target_type "pair") funktioniert
+    # über den bereits vorhandenen generischen Review-Mechanismus.
+    resp = client.put(
+        f"/api/v1/reviews/pair/{match['id']}",
+        json={"status": "reviewed", "note": "gleiche Auflösungsvariante", "chosen_keep_file_ids": []},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
