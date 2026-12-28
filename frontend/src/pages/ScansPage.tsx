@@ -134,6 +134,8 @@ function NewRootForm({ onCreated }: { onCreated: () => void }) {
 
 function RootsTable({ roots, canManage, onChanged }: { roots: RootInfo[]; canManage: boolean; onChanged: () => void }) {
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editLabel, setEditLabel] = useState("");
 
   async function toggleEnabled(root: RootInfo) {
     setBusyId(root.id);
@@ -152,6 +154,27 @@ function RootsTable({ roots, canManage, onChanged }: { roots: RootInfo[]; canMan
     try {
       await api.post(`/roots/${root.id}/validate`);
       onChanged();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function startEdit(root: RootInfo) {
+    setEditingId(root.id);
+    setEditLabel(root.label);
+  }
+
+  async function saveLabel(root: RootInfo) {
+    const trimmed = editLabel.trim();
+    if (!trimmed || trimmed === root.label) {
+      setEditingId(null);
+      return;
+    }
+    setBusyId(root.id);
+    try {
+      await api.patch(`/roots/${root.id}`, { label: trimmed });
+      onChanged();
+      setEditingId(null);
     } finally {
       setBusyId(null);
     }
@@ -176,7 +199,42 @@ function RootsTable({ roots, canManage, onChanged }: { roots: RootInfo[]; canMan
         <tbody>
           {roots.map((r) => (
             <tr key={r.id}>
-              <td>{r.label}</td>
+              <td>
+                {editingId === r.id ? (
+                  <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                    <input
+                      value={editLabel}
+                      onChange={(e) => setEditLabel(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") void saveLabel(r);
+                        if (e.key === "Escape") setEditingId(null);
+                      }}
+                      autoFocus
+                      style={{ width: 160 }}
+                    />
+                    <button className="btn btn-small" disabled={busyId === r.id} onClick={() => void saveLabel(r)}>
+                      Speichern
+                    </button>
+                    <button className="btn btn-secondary btn-small" onClick={() => setEditingId(null)}>
+                      Abbrechen
+                    </button>
+                  </div>
+                ) : (
+                  <span>
+                    {r.label}
+                    {canManage && (
+                      <button
+                        className="btn btn-secondary btn-small"
+                        style={{ marginLeft: 8 }}
+                        onClick={() => startEdit(r)}
+                        title="Label umbenennen"
+                      >
+                        Umbenennen
+                      </button>
+                    )}
+                  </span>
+                )}
+              </td>
               <td className="path" title={r.container_path}>
                 {r.container_path}
               </td>
