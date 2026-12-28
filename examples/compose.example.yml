@@ -11,6 +11,10 @@ services:
     environment:
       TZ: Europe/Berlin
       MDI_CONFIG_PATH: /config/config.yml
+      # Ohne TLS-terminierenden Reverse-Proxy davor auf "0" setzen, sonst
+      # speichert der Browser den Session-Cookie nicht (Login/Setup
+      # schlaegt sonst mit "Nicht angemeldet" fehl, Image-Default ist "1").
+      MDI_COOKIE_SECURE: "0"
     volumes:
       - type: bind
         source: /mnt/user/appdata/media-duplicate-inspector

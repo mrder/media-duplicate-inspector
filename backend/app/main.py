@@ -9,6 +9,9 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.responses import Response
+from starlette.types import Scope
 
 from app.bootstrap import ensure_bootstrap_token
 from app.db import Base, get_engine
@@ -90,6 +93,29 @@ for router in (
     app.include_router(router)
 
 
+class _SPAStaticFiles(StaticFiles):
+    """Liefert für unbekannte, nicht-API-GET-Pfade index.html aus.
+
+    Nötig, damit client-seitige React-Router-Routen (z. B. /setup, /scans,
+    /treffer) beim Direktaufruf oder Neuladen (F5) nicht mit 404 vom Server
+    abgewiesen werden, bevor React Router sie im Browser übernehmen kann.
+    Echte, falsch getippte API-Pfade (/api/v1/...) bleiben ein normaler 404,
+    kein irreführendes HTML-200.
+    """
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        try:
+            return await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            # Starlette normalisiert Pfadtrenner plattformabhängig (os.path.normpath),
+            # auf Windows also mit "\" statt "/" - erster Pfadabschnitt daher
+            # getrennt vom Trenner geprüft statt per startswith("api/").
+            first_segment = path.replace("\\", "/").split("/", 1)[0]
+            if exc.status_code == 404 and first_segment != "api":
+                return await super().get_response("index.html", scope)
+            raise
+
+
 _frontend_dist = Path(os.environ.get("MDI_FRONTEND_DIST", "/app/frontend_dist"))
 if _frontend_dist.is_dir():
-    app.mount("/", StaticFiles(directory=str(_frontend_dist), html=True), name="frontend")
+    app.mount("/", _SPAStaticFiles(directory=str(_frontend_dist), html=True), name="frontend")
