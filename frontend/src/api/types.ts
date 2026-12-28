@@ -234,6 +234,15 @@ export interface QualityProfile {
   description: string;
 }
 
+export interface AppSettings {
+  theme: string;
+  locale: string;
+  name_candidate_min_score: number;
+  name_strong_min_score: number;
+  name_match_top_k: number;
+  name_match_max_pairs: number;
+}
+
 export interface DashboardInfo {
   setup_complete: boolean;
   indexed_files: number;

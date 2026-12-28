@@ -316,6 +316,35 @@ def test_inventory_profile_skips_hashing(app_env):
         assert all(f.full_hash is None for f in files)
 
 
+def test_name_only_profile_skips_hashing_but_finds_name_candidates(app_env):
+    """Schonender Schnelldurchlauf (docs/03): findet Namens-Kandidaten ohne die
+    teure Voll-/Teilhash-Stufe anzufassen."""
+    from app.db import get_sessionmaker
+    from app.models import File, MatchRecord
+    from app.scanner import run_job_sync
+
+    scan_base = app_env["scan_base"]
+    root_dir = scan_base / "filme5"
+    root_dir.mkdir()
+    (root_dir / "Interstellar.2014.1080p.mkv").write_bytes(b"fake 1080p content" * 50)
+    (root_dir / "Interstellar.2014.2160p.mkv").write_bytes(b"fake 2160p content, different" * 50)
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = _make_root_row(db, "Filme5", root_dir)
+        job = _make_job(db, [root.id], profile="name_only")
+        job_id = job.id
+
+    run_job_sync(job_id)
+
+    with session_local() as db:
+        files = db.query(File).all()
+        assert len(files) == 2
+        assert all(f.full_hash is None and f.partial_hash is None for f in files)
+        assert db.query(MatchRecord).filter(MatchRecord.method == "name_fuzzy").count() == 1
+        assert db.query(MatchRecord).filter(MatchRecord.method == "full_hash").count() == 0
+
+
 def test_rerun_is_idempotent(app_env):
     from app.db import get_sessionmaker
     from app.models import File, Group, MatchRecord
@@ -521,3 +550,70 @@ def test_name_match_stage_is_idempotent_on_rerun(app_env):
 
     with session_local() as db:
         assert db.query(MatchRecord).filter(MatchRecord.method == "name_fuzzy").count() == 1
+
+
+def test_name_match_refreshes_when_inputs_change(app_env):
+    """Vorher: ein einmal gefundenes Namens-Kandidatenpaar wurde nie wieder neu
+    bewertet, selbst wenn sich Titel/Jahr/Dauer einer beteiligten Datei änderten
+    (stale blieb technisch immer False). Jetzt: Eingabeänderung -> Neubewertung;
+    unreviewt wird still aktualisiert, bereits reviewt wird als stale geflaggt."""
+    from app.db import get_sessionmaker
+    from app.models import Media, MatchRecord, Review
+    from app.scanner import run_job_sync
+
+    scan_base = app_env["scan_base"]
+    root_dir = scan_base / "filme4"
+    root_dir.mkdir()
+    (root_dir / "Interstellar.2014.1080p.mkv").write_bytes(b"fake 1080p content" * 50)
+    (root_dir / "Interstellar.2014.2160p.mkv").write_bytes(b"fake 2160p content, different" * 50)
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = _make_root_row(db, "Filme4", root_dir)
+        root_id = root.id
+        job1 = _make_job(db, [root_id])
+        job1_id = job1.id
+    run_job_sync(job1_id)
+
+    with session_local() as db:
+        match = db.query(MatchRecord).filter(MatchRecord.method == "name_fuzzy").one()
+        match_id = match.id
+        first_evaluated_at = match.evaluated_at
+        first_fingerprint = match.name_match_fingerprint
+        assert match.stale is False
+        assert first_fingerprint is not None
+
+        # Eingabe ändert sich (z.B. Titel-Parser-Update liefert eine neue Dauer-
+        # Schätzung), ohne dass die Datei selbst erneut gehasht/umbenannt wird.
+        left_file_id = match.left_file_id
+        media = db.query(Media).filter(Media.file_id == left_file_id).one()
+        media.duration_ms = (media.duration_ms or 0) + 999_999
+        db.commit()
+
+    with session_local() as db:
+        job2 = _make_job(db, [root_id])
+        job2_id = job2.id
+    run_job_sync(job2_id)
+
+    with session_local() as db:
+        refreshed = db.query(MatchRecord).filter(MatchRecord.method == "name_fuzzy").one()
+        assert refreshed.id == match_id, "Paar darf nicht dupliziert werden, nur aktualisiert"
+        assert refreshed.name_match_fingerprint != first_fingerprint
+        assert refreshed.evaluated_at > first_evaluated_at
+        assert refreshed.stale is False, "Noch nicht von Hand geprüft -> still aktualisieren, nicht stale"
+
+        # Jetzt von Hand reviewen, dann die Eingabe erneut ändern.
+        db.add(Review(target_type="pair", target_id=match_id, status="reviewed"))
+        media = db.query(Media).filter(Media.file_id == left_file_id).one()
+        media.duration_ms = (media.duration_ms or 0) + 123_456
+        db.commit()
+
+    with session_local() as db:
+        job3 = _make_job(db, [root_id])
+        job3_id = job3.id
+    run_job_sync(job3_id)
+
+    with session_local() as db:
+        final = db.query(MatchRecord).filter(MatchRecord.method == "name_fuzzy").one()
+        assert final.id == match_id
+        assert final.stale is True, "Bereits geprüftes Paar: Änderung muss als stale auffallen, nicht stillschweigend überschrieben werden"

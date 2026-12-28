@@ -71,7 +71,7 @@ class DiscoveredRootOut(BaseModel):
 
 class JobCreateRequest(BaseModel):
     root_ids: list[str] = Field(min_length=1)
-    profile: Literal["inventory", "exact"] = "exact"
+    profile: Literal["inventory", "exact", "name_only"] = "exact"
 
     @field_validator("root_ids")
     @classmethod

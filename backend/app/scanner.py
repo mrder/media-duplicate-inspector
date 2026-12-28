@@ -26,9 +26,9 @@ from app.db import get_sessionmaker
 from app.hashing import HashError, compute_full_hash, compute_partial_hash, stat_signature
 from app.media_type import classify
 from app.metadata_extractor import ALGORITHM_VERSION, MediaResult, extract_image, extract_video_audio
-from app.models import File, Group, GroupMember, Job, JobRoot, MatchRecord, Media, Root, ScanError
+from app.models import File, Group, GroupMember, Job, JobRoot, MatchRecord, Media, Review, Root, ScanError, Setting
 from app.name_matcher import ALGORITHM_VERSION as NAME_MATCH_VERSION
-from app.name_matcher import NameCandidateInput, bucket_key, evaluate_pair
+from app.name_matcher import NameCandidateInput, NameMatchResult, bucket_key, evaluate_pair
 from app.title_parser import ALGORITHM_VERSION as TITLE_PARSE_VERSION
 from app.title_parser import parse_filename
 
@@ -584,6 +584,52 @@ def _update_title_hints(session_local) -> None:
         db.commit()
 
 
+def _effective_name_thresholds(db: Session, scan) -> tuple[int, int, int, int]:  # noqa: ANN001 (ScanLimits)
+    """Fuzzy-Schwellen: DB-Einstellung (Admin, per /settings) hat Vorrang vor
+    der statischen Config-Datei — wirkt erst auf den nächsten Scan, bestehende
+    Treffer werden dadurch nicht rückwirkend neu bewertet."""
+    values = {
+        "name_candidate_min_score": scan.name_candidate_min_score,
+        "name_strong_min_score": scan.name_strong_min_score,
+        "name_match_top_k": scan.name_match_top_k,
+        "name_match_max_pairs": scan.name_match_max_pairs,
+    }
+    rows = db.query(Setting).filter(Setting.key.in_(values.keys())).all()
+    for row in rows:
+        try:
+            values[row.key] = int(json.loads(row.value_json))
+        except (TypeError, ValueError):
+            continue
+    return (
+        values["name_candidate_min_score"],
+        values["name_strong_min_score"],
+        values["name_match_top_k"],
+        values["name_match_max_pairs"],
+    )
+
+
+def _name_match_fingerprint(left: NameCandidateInput, right: NameCandidateInput) -> str:
+    """Eingaben, aus denen ein Namens-Treffer berechnet wurde — ändert sich
+    hier etwas (z.B. Titel neu erkannt), muss das Paar neu bewertet werden."""
+
+    def side(x: NameCandidateInput) -> str:
+        return f"{x.title_guess}|{x.year_guess}|{x.duration_ms}|{x.season}|{x.episode}"
+
+    return f"{side(left)}::{side(right)}"
+
+
+def _name_match_evidence(result: NameMatchResult) -> list[dict]:
+    evidence = [
+        {"type": "name_score", "relation": "similar", "value": result.name_score},
+        {"type": "evidence_coverage", "relation": "coverage", "value": result.evidence_coverage},
+    ]
+    if result.year_match is not None:
+        evidence.append({"type": "year_match", "relation": "similar", "value": result.year_match})
+    if result.duration_match is not None:
+        evidence.append({"type": "duration_match", "relation": "similar", "value": result.duration_match})
+    return evidence
+
+
 def _match_names(session_local, job_id: str) -> None:
     """Namensbasierte Kandidaten-Paare bilden (Phase B, Slice 2).
 
@@ -592,6 +638,13 @@ def _match_names(session_local, job_id: str) -> None:
     Bucketierung über das erste Titelwort vermeidet einen globalen
     O(n²)-Vergleich; Top-K pro Datei und eine Gesamtpaargrenze begrenzen
     den Aufwand zusätzlich.
+
+    Bestehende Paare bleiben nicht für immer unverändert stehen: ändert sich
+    der Titel/Jahr/Dauer einer beteiligten Datei (neuer `_name_match_fingerprint`),
+    wird das Paar hier erneut bewertet statt übersprungen. War es bereits von
+    einem Menschen geprüft (Review-Status != "open"), wird die neue Bewertung
+    nicht stillschweigend über die alte geschrieben — stattdessen wird das
+    bestehende Review als `stale` markiert, damit die Änderung sichtbar auffällt.
     """
     settings = get_settings()
     scan = settings.scan
@@ -599,6 +652,8 @@ def _match_names(session_local, job_id: str) -> None:
     _update_title_hints(session_local)
 
     with session_local() as db:
+        candidate_min_score, strong_min_score, top_k, max_pairs = _effective_name_thresholds(db, scan)
+
         rows = (
             db.query(File, Media)
             .join(Media, Media.file_id == File.id)
@@ -617,6 +672,7 @@ def _match_names(session_local, job_id: str) -> None:
             )
             for f, media in rows
         ]
+        candidates_by_file_id = {item.file_id: item for item in inputs}
 
         exact_pairs = {
             frozenset((m.left_file_id, m.right_file_id))
@@ -630,24 +686,67 @@ def _match_names(session_local, job_id: str) -> None:
                 continue
             buckets.setdefault(key, []).append(item)
 
-        existing_pairs = {
-            (m.left_file_id, m.right_file_id)
-            for m in db.query(MatchRecord).filter(MatchRecord.method == "name_fuzzy").all()
+        existing_records = db.query(MatchRecord).filter(MatchRecord.method == "name_fuzzy").all()
+        existing_pairs: dict[tuple[str, str], MatchRecord] = {
+            (m.left_file_id, m.right_file_id): m for m in existing_records
+        }
+        reviewed_pair_ids = {
+            r.target_id
+            for r in db.query(Review)
+            .filter(Review.target_type == "pair", Review.status != "open")
+            .all()
         }
 
+        # 1) Bestehende Paare: neu bewerten, falls sich die Eingaben geändert haben.
+        for (left_id, right_id), record in existing_pairs.items():
+            left = candidates_by_file_id.get(left_id)
+            right = candidates_by_file_id.get(right_id)
+            if left is None or right is None:
+                # Datei nicht mehr aktiv/kein erkannter Titel mehr — Eingaben
+                # für dieses Paar nicht mehr verfügbar, nicht stillschweigend
+                # als weiterhin gültig stehen lassen.
+                record.stale = True
+                continue
+            fingerprint = _name_match_fingerprint(left, right)
+            if fingerprint == record.name_match_fingerprint:
+                continue
+            result = evaluate_pair(
+                left,
+                right,
+                candidate_min_score=candidate_min_score,
+                strong_min_score=strong_min_score,
+            )
+            was_reviewed = record.id in reviewed_pair_ids
+            record.name_match_fingerprint = fingerprint
+            if result is None:
+                # Nicht mehr kandidatentauglich — alten Beleg nicht löschen
+                # (ggf. schon von Hand geprüft), nur als veraltet kennzeichnen.
+                record.stale = True
+                continue
+            record.evidence_json = json.dumps(_name_match_evidence(result), ensure_ascii=False)
+            record.conflicts_json = json.dumps(result.conflicts, ensure_ascii=False)
+            record.category = result.category
+            record.name_score = result.name_score
+            record.evaluated_at = datetime.now(timezone.utc)
+            # Nur flaggen, wenn schon jemand eine Entscheidung dazu getroffen
+            # hatte — sonst still aktualisieren, niemand hat es noch begutachtet.
+            record.stale = was_reviewed
+        db.commit()
+
+        # 2) Neue Kandidatenpaare suchen (wie bisher).
         pair_count = 0
         candidates_per_file: dict[str, int] = {}
         for bucket_items in buckets.values():
             for i in range(len(bucket_items)):
                 for j in range(i + 1, len(bucket_items)):
-                    if pair_count >= scan.name_match_max_pairs:
+                    if pair_count >= max_pairs:
                         break
                     a, b = bucket_items[i], bucket_items[j]
                     if frozenset((a.file_id, b.file_id)) in exact_pairs:
                         continue
-                    if candidates_per_file.get(a.file_id, 0) >= scan.name_match_top_k:
+                    if candidates_per_file.get(a.file_id, 0) >= top_k:
                         continue
-                    if candidates_per_file.get(b.file_id, 0) >= scan.name_match_top_k:
+                    if candidates_per_file.get(b.file_id, 0) >= top_k:
                         continue
                     left_id, right_id = sorted([a.file_id, b.file_id])
                     if (left_id, right_id) in existing_pairs:
@@ -656,40 +755,30 @@ def _match_names(session_local, job_id: str) -> None:
                     result = evaluate_pair(
                         left,
                         right,
-                        candidate_min_score=scan.name_candidate_min_score,
-                        strong_min_score=scan.name_strong_min_score,
+                        candidate_min_score=candidate_min_score,
+                        strong_min_score=strong_min_score,
                     )
                     if result is None:
                         continue
                     pair_count += 1
                     candidates_per_file[a.file_id] = candidates_per_file.get(a.file_id, 0) + 1
                     candidates_per_file[b.file_id] = candidates_per_file.get(b.file_id, 0) + 1
-                    evidence = [
-                        {"type": "name_score", "relation": "similar", "value": result.name_score},
-                        {"type": "evidence_coverage", "relation": "coverage", "value": result.evidence_coverage},
-                    ]
-                    if result.year_match is not None:
-                        evidence.append({"type": "year_match", "relation": "similar", "value": result.year_match})
-                    if result.duration_match is not None:
-                        evidence.append(
-                            {"type": "duration_match", "relation": "similar", "value": result.duration_match}
-                        )
-                    db.add(
-                        MatchRecord(
-                            left_file_id=left_id,
-                            right_file_id=right_id,
-                            method="name_fuzzy",
-                            algorithm_version=NAME_MATCH_VERSION,
-                            category=result.category,
-                            evidence_json=json.dumps(evidence, ensure_ascii=False),
-                            conflicts_json=json.dumps(result.conflicts, ensure_ascii=False),
-                            name_score=result.name_score,
-                        )
+                    new_record = MatchRecord(
+                        left_file_id=left_id,
+                        right_file_id=right_id,
+                        method="name_fuzzy",
+                        algorithm_version=NAME_MATCH_VERSION,
+                        category=result.category,
+                        evidence_json=json.dumps(_name_match_evidence(result), ensure_ascii=False),
+                        conflicts_json=json.dumps(result.conflicts, ensure_ascii=False),
+                        name_score=result.name_score,
+                        name_match_fingerprint=_name_match_fingerprint(left, right),
                     )
-                    existing_pairs.add((left_id, right_id))
-                if pair_count >= scan.name_match_max_pairs:
+                    db.add(new_record)
+                    existing_pairs[(left_id, right_id)] = new_record
+                if pair_count >= max_pairs:
                     break
-            if pair_count >= scan.name_match_max_pairs:
+            if pair_count >= max_pairs:
                 break
         db.commit()
 
@@ -742,6 +831,17 @@ def run_job_sync(job_id: str) -> None:
             _save_progress(session_local, job_id, progress, stage="match")
             _build_exact_groups(session_local, job_id)
 
+            _save_progress(session_local, job_id, progress, stage="metadata")
+            _extract_metadata(session_local, job_id, checker, progress)
+
+            _save_progress(session_local, job_id, progress, stage="name_match")
+            _match_names(session_local, job_id)
+
+            _save_progress(session_local, job_id, progress, stage="report")
+        elif profile == "name_only":
+            # Schonender Schnelldurchlauf (docs/03: HDD-Last reduzieren): bewusst
+            # OHNE Voll-/Teilhash-Stufe (das teure Lesen ganzer Dateien). ffprobe/
+            # Pillow liest nur Datei-Header/-Metadaten, kein Komplettdurchlauf.
             _save_progress(session_local, job_id, progress, stage="metadata")
             _extract_metadata(session_local, job_id, checker, progress)
 

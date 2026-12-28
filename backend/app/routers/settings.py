@@ -1,29 +1,54 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.db import get_db
 from app.models import Setting, User
 from app.security import get_current_user, require_admin
 
 router = APIRouter(prefix="/api/v1/settings", tags=["settings"])
 
-ALLOWED_KEYS = {"theme", "locale"}
-DEFAULTS = {"theme": "dark", "locale": "de-DE"}
+# key -> (min, max) für ganzzahlige Fuzzy-Namensabgleich-Schwellen (Slice 2).
+# Admin-editierbar, damit andere Nutzer das nicht über die Config-Datei im
+# Container anpassen müssen; wirkt erst auf den nächsten Scan (siehe
+# app.scanner._effective_name_thresholds), bestehende Treffer bleiben
+# unverändert stehen.
+_INT_RANGES: dict[str, tuple[int, int]] = {
+    "name_candidate_min_score": (0, 100),
+    "name_strong_min_score": (0, 100),
+    "name_match_top_k": (1, 50),
+    "name_match_max_pairs": (100, 200_000),
+}
+
+ALLOWED_KEYS = {"theme", "locale", *_INT_RANGES.keys()}
+DEFAULTS: dict[str, Any] = {"theme": "dark", "locale": "de-DE"}
 
 
 class SettingsUpdate(BaseModel):
-    values: dict[str, str]
+    values: dict[str, Any]
+
+
+def _defaults_with_scan_thresholds() -> dict[str, Any]:
+    scan = get_settings().scan
+    return {
+        **DEFAULTS,
+        "name_candidate_min_score": scan.name_candidate_min_score,
+        "name_strong_min_score": scan.name_strong_min_score,
+        "name_match_top_k": scan.name_match_top_k,
+        "name_match_max_pairs": scan.name_match_max_pairs,
+    }
 
 
 @router.get("")
 def get_settings_values(db: Session = Depends(get_db), _user: User = Depends(get_current_user)) -> dict:
     stored = {s.key: json.loads(s.value_json) for s in db.query(Setting).filter(Setting.key.in_(ALLOWED_KEYS)).all()}
-    return {**DEFAULTS, **stored}
+    return {**_defaults_with_scan_thresholds(), **stored}
 
 
 @router.patch("")
@@ -33,6 +58,23 @@ def patch_settings(
     invalid = set(payload.values) - ALLOWED_KEYS
     if invalid:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=f"Unbekannte Einstellungen: {sorted(invalid)}")
+
+    for key, value in payload.values.items():
+        if key in _INT_RANGES:
+            lo, hi = _INT_RANGES[key]
+            if not isinstance(value, int) or isinstance(value, bool) or not (lo <= value <= hi):
+                raise HTTPException(
+                    status.HTTP_400_BAD_REQUEST,
+                    detail=f"{key} muss eine ganze Zahl zwischen {lo} und {hi} sein",
+                )
+
+    merged = {**get_settings_values(db=db, _user=_admin), **payload.values}
+    if merged["name_strong_min_score"] < merged["name_candidate_min_score"]:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail="name_strong_min_score darf nicht kleiner als name_candidate_min_score sein",
+        )
+
     for key, value in payload.values.items():
         row = db.get(Setting, key)
         if row is None:

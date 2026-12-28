@@ -292,7 +292,7 @@ function RootsTable({ roots, canManage, onChanged }: { roots: RootInfo[]; canMan
 
 function JobCreator({ roots, onStarted }: { roots: RootInfo[]; onStarted: () => void }) {
   const [selected, setSelected] = useState<string[]>([]);
-  const [profile, setProfile] = useState<"inventory" | "exact">("exact");
+  const [profile, setProfile] = useState<"inventory" | "exact" | "name_only">("exact");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const enabledRoots = roots.filter((r) => r.enabled);
@@ -339,10 +339,22 @@ function JobCreator({ roots, onStarted }: { roots: RootInfo[]; onStarted: () => 
       </div>
       <div className="field">
         <label htmlFor="profile">Profil</label>
-        <select id="profile" value={profile} onChange={(e) => setProfile(e.target.value as "inventory" | "exact")}>
+        <select
+          id="profile"
+          value={profile}
+          onChange={(e) => setProfile(e.target.value as "inventory" | "exact" | "name_only")}
+        >
           <option value="exact">Exakte Duplikate (Inventar + Hash + Gruppierung)</option>
+          <option value="name_only">Nur Namen (schnell, ohne Hashing — technische Metadaten + Namensabgleich)</option>
           <option value="inventory">Nur Inventar (schnell, kein Hashing)</option>
         </select>
+        {profile === "name_only" && (
+          <p className="faint" style={{ marginTop: 6 }}>
+            Liest nur Datei-Header (ffprobe/Pillow), nicht den vollständigen Dateiinhalt — schont die Festplatte,
+            findet aber keine exakten Byte-Duplikate. Für die volle Prüfung später zusätzlich "Exakte Duplikate"
+            laufen lassen.
+          </p>
+        )}
       </div>
       <button className="btn" onClick={() => void start()} disabled={busy}>
         {busy ? "Wird gestartet…" : "Scan starten"}
