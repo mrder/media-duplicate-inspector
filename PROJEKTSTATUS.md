@@ -400,3 +400,28 @@ Opt-in über neue Karte "Benachrichtigungen" in den Einstellungen (für alle Rol
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
 | 28.12.2026 | Fertig-Benachrichtigung (Browser-Notification bei Scan-Ende), seitenübergreifend über `JobNotificationWatcher` in `Layout.tsx`, Opt-in in den Einstellungen | tsc+Build grün, Browser-E2E (Notification-Spion bestätigt genau eine Benachrichtigung pro Job) | Nur bei geöffnetem Tab (kein Service-Worker-Push), bewusst so dokumentiert |
+
+## Geplante Scans (28.12.2026)
+
+Nutzerwunsch (dritter der vier priorisierten Folgepunkte): Scans sollen sich im Tool selbst zeitlich planen lassen, statt sie jedes Mal von Hand zu starten.
+
+**Umsetzung:** Neue Tabelle `schedules` (Migration `ccc90ce7aecb`): ein Zeitplan = eine Root + ein Profil + eine Tageszeit (`time_of_day`, Format `HH:MM`, **Europe/Berlin-Wanduhrzeit** — konsistent mit der sonstigen UI-Zeitdarstellung, nicht UTC) + optional eine Auswahl an Wochentagen (leer = täglich). Neuer Hintergrundtask `app/scheduler.py::scheduler_loop`, analog zum bestehenden `app/worker.py::worker_loop` in der `lifespan`-Funktion gestartet (zweiter `asyncio.create_task`, sauber mitbeendet). Prüft alle 30 s über `check_and_trigger_schedules()`, ob ein aktiver Zeitplan fällig ist (Wochentag passt, aktuelle Berlin-Uhrzeit minutengenau gleich, heute noch nicht ausgelöst) und legt dafür einen ganz normalen `Job` an (`Job.triggered_by_schedule_id`, neue Spalte, `ON DELETE SET NULL` — ein gelöschter Zeitplan lässt den historischen Job unangetastet, nur das Label verschwindet). Der Worker verarbeitet ihn danach wie jeden manuell gestarteten Job.
+
+Eine zum Auslösezeitpunkt **deaktivierte oder gelöschte Root** lässt den Job bewusst nicht fehlschlagen, sondern wird übersprungen und als `last_error` am Zeitplan sichtbar vermerkt (AGENTS.md: Fehler sichtbar melden, nicht verschlucken); `last_triggered_at` wird auch dabei gesetzt, damit an diesem Tag nicht wiederholt (erfolglos) versucht wird.
+
+Neuer Router `app/routers/schedules.py` (`GET/POST /api/v1/schedules`, `PATCH/DELETE /api/v1/schedules/{id}`, Mutation admin-only wie bei Roots/Jobs). Neue Karte "Geplante Scans" auf der Scans-Seite (nur Admin): Formular (Root, Profil, Uhrzeit, Wochentage-Checkboxen) + Tabelle bestehender Zeitpläne mit Aktivieren/Deaktivieren/Löschen und sichtbarem `last_error`/`last_triggered_at`. Jobverlauf-Tabelle hat eine neue Spalte "Start", die bei automatisch gestarteten Jobs "Zeitplan: `<Root>` · `<Uhrzeit>`" statt "Manuell" zeigt.
+
+Neue Abhängigkeit `tzdata==2024.2` (reines Python-Paket, Fallback-Zeitzonendatenbank für `zoneinfo.ZoneInfo("Europe/Berlin")` — unter Windows zwingend nötig, da Windows keine IANA-Zeitzonendaten mitbringt; im Docker-Image zusätzliche Absicherung, falls das schlanke Debian-Basisimage `/usr/share/zoneinfo` nicht enthält).
+
+**Bewusste Abgrenzung:** Kein Cron-Ausdruck, keine Mehrfachauslösung pro Tag, keine Zeitzonen-Auswahl pro Zeitplan (immer Europe/Berlin, passend zur restlichen UI) — für den Anwendungsfall "nachts automatisch scannen" bewusst ausreichend einfach gehalten.
+
+**Testnachweise:**
+- Backend: `pytest -q` → **156 passed, 4 skipped** (8 neue Tests in `test_api_schedules.py`: CRUD, Validierung, Nicht-Admin 403, Auslösen inkl. deaktivierter Root, Wochentags-Einschränkung, Job-Label + Verhalten nach Zeitplan-Löschung), `ruff check app tests` → "All checks passed!".
+- Frontend: `npx tsc --noEmit` + `npm run build` fehlerfrei.
+- **Manueller Browser-E2E** (Scratch-Server, Root `wurzel1`): Zeitplan über die UI angelegt (Mo/Mi/Fr, 02:00) — dabei einen echten Bug gefunden und behoben: `ScheduleForm` initialisierte die Root-Auswahl beim ersten Render, bevor die Root-Liste geladen war, und aktualisierte sie danach nie (fixer `useState`-Initialwert statt `useEffect`) — Anlegen schlug mit "Bitte eine aktivierte Root auswählen" fehl, obwohl eine Root sichtbar ausgewählt war. Nach dem Fix: Anlegen, Deaktivieren/Aktivieren, Scheduler-Auslösung (`check_and_trigger_schedules` mit simulierter fälliger Zeit gegen die echte laufende Server-DB aufgerufen) erzeugte den Job korrekt, Jobverlauf zeigte "Zeitplan: wurzel1 · 02:00", Zeitplan-Tabelle zeigte "Zuletzt ausgelöst" aktualisiert; Löschen des Zeitplans entfernte ihn aus der Liste und ließ den historischen Job mit "Manuell" statt Zeitplan-Label zurück (ON DELETE SET NULL bestätigt).
+- Docker-Build mit neuer Abhängigkeit (`tzdata`) noch nicht auf einem echten Host verifiziert (keine Docker-CLI in dieser Umgebung) — bestehender Hinweis aus Phase D gilt sinngemäß weiter.
+
+### Entwicklungsprotokoll (Fortsetzung 10)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 28.12.2026 | Geplante Scans (Zeitplan pro Root/Profil/Uhrzeit/Wochentage, Hintergrund-Scheduler, UI in Scans-Seite, Job-Herkunft sichtbar) | pytest 156/4 skipped (8 neue Tests), ruff clean, tsc+Build grün, Browser-E2E (inkl. gefundenem und behobenem Root-Auswahl-Bug) | Docker-Build mit `tzdata` noch nicht auf echtem Host verifiziert |

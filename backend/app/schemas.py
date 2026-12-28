@@ -124,6 +124,72 @@ class JobCreateRequest(BaseModel):
         return list(dict.fromkeys(e.lower().lstrip(".") for e in v))
 
 
+def _parse_time_of_day(v: str) -> str:
+    parts = v.split(":")
+    if len(parts) != 2 or not all(p.isdigit() for p in parts):
+        raise ValueError("time_of_day muss im Format HH:MM sein")
+    hour, minute = int(parts[0]), int(parts[1])
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        raise ValueError("time_of_day muss zwischen 00:00 und 23:59 liegen")
+    return f"{hour:02d}:{minute:02d}"
+
+
+def _parse_weekdays(v: list[int]) -> list[int]:
+    deduped = sorted(set(v))
+    if any(not (0 <= d <= 6) for d in deduped):
+        raise ValueError("weekdays muss Werte 0 (Montag) bis 6 (Sonntag) enthalten")
+    return deduped
+
+
+class ScheduleCreateRequest(BaseModel):
+    root_id: str
+    profile: Literal["inventory", "exact", "name_only", "fingerprint"] = "exact"
+    time_of_day: str
+    weekdays: list[int] = Field(default_factory=list)
+    enabled: bool = True
+
+    @field_validator("time_of_day")
+    @classmethod
+    def _validate_time(cls, v: str) -> str:
+        return _parse_time_of_day(v)
+
+    @field_validator("weekdays")
+    @classmethod
+    def _validate_weekdays(cls, v: list[int]) -> list[int]:
+        return _parse_weekdays(v)
+
+
+class ScheduleUpdate(BaseModel):
+    profile: Literal["inventory", "exact", "name_only", "fingerprint"] | None = None
+    time_of_day: str | None = None
+    weekdays: list[int] | None = None
+    enabled: bool | None = None
+
+    @field_validator("time_of_day")
+    @classmethod
+    def _validate_time(cls, v: str | None) -> str | None:
+        return None if v is None else _parse_time_of_day(v)
+
+    @field_validator("weekdays")
+    @classmethod
+    def _validate_weekdays(cls, v: list[int] | None) -> list[int] | None:
+        return None if v is None else _parse_weekdays(v)
+
+
+class ScheduleOut(BaseModel):
+    id: str
+    root_id: str
+    root_label: str
+    profile: str
+    time_of_day: str
+    weekdays: list[int]
+    enabled: bool
+    last_triggered_at: datetime | None
+    last_error: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
 class JobRootOut(BaseModel):
     root_id: str
     label: str
@@ -147,6 +213,7 @@ class JobOut(BaseModel):
     message: str | None
     roots: list[JobRootOut] = Field(default_factory=list)
     filters: dict[str, Any] = Field(default_factory=dict)
+    triggered_by_schedule_label: str | None = None
 
 
 class ScanErrorOut(BaseModel):

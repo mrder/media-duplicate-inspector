@@ -27,10 +27,12 @@ from app.routers import (
     matches,
     reviews,
     roots,
+    schedules,
     settings as settings_router,
     users,
 )
 from app.scanner import recover_interrupted_jobs
+from app.scheduler import scheduler_loop
 from app.worker import worker_loop
 
 logging.basicConfig(level=os.environ.get("MDI_LOG_LEVEL", "INFO"))
@@ -48,15 +50,18 @@ async def lifespan(app: FastAPI):
         logger.warning("%s unterbrochene Job(s) nach Neustart markiert", recovered)
     _stop_event.clear()
     task = asyncio.create_task(worker_loop(_stop_event))
+    scheduler_task = asyncio.create_task(scheduler_loop(_stop_event))
     try:
         yield
     finally:
         _stop_event.set()
         task.cancel()
-        try:
-            await task
-        except (asyncio.CancelledError, Exception):  # noqa: BLE001
-            pass
+        scheduler_task.cancel()
+        for t in (task, scheduler_task):
+            try:
+                await t
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
 
 
 app = FastAPI(
@@ -81,6 +86,7 @@ for router in (
     dashboard.router,
     roots.router,
     jobs.router,
+    schedules.router,
     files.router,
     groups.router,
     matches.router,

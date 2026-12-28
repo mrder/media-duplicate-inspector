@@ -84,6 +84,21 @@ export interface Job {
   message: string | null;
   roots: JobRootInfo[];
   filters: Record<string, string | number | string[]>;
+  triggered_by_schedule_label: string | null;
+}
+
+export interface Schedule {
+  id: string;
+  root_id: string;
+  root_label: string;
+  profile: string;
+  time_of_day: string;
+  weekdays: number[];
+  enabled: boolean;
+  last_triggered_at: string | null;
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface ScanErrorEntry {

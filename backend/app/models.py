@@ -199,6 +199,25 @@ class Fingerprint(Base):
     error_message: Mapped[str | None] = mapped_column(Text)
 
 
+class Schedule(Base):
+    """Geplanter Scan: ein Profil auf einer Root zu einer Tageszeit (Europe/Berlin
+    Wanduhrzeit, konsistent mit der sonstigen UI-Zeitdarstellung), optional nur an
+    bestimmten Wochentagen. Vom Scheduler-Hintergrundtask ausgewertet (app/scheduler.py)."""
+
+    __tablename__ = "schedules"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    root_id: Mapped[str] = mapped_column(String(36), ForeignKey("roots.id", ondelete="CASCADE"), nullable=False)
+    profile: Mapped[str] = mapped_column(String(32), nullable=False)
+    time_of_day: Mapped[str] = mapped_column(String(5), nullable=False)  # "HH:MM"
+    weekdays_json: Mapped[str] = mapped_column(Text, default="[]")  # [] = täglich, sonst 0=Mo..6=So
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_triggered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+
 class Job(Base):
     __tablename__ = "jobs"
 
@@ -208,6 +227,9 @@ class Job(Base):
     state: Mapped[str] = mapped_column(String(24), default="queued")
     stage: Mapped[str] = mapped_column(String(24), default="discover")
     triggered_by_user_id: Mapped[str | None] = mapped_column(String(36))
+    triggered_by_schedule_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("schedules.id", ondelete="SET NULL")
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

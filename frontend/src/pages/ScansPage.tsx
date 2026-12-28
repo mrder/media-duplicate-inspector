@@ -1,7 +1,7 @@
-import { Fragment, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../api/client";
-import type { BrowseResult, DiscoveredRoot, Job, JobProgress, RootInfo, ScanErrorEntry } from "../api/types";
+import type { BrowseResult, DiscoveredRoot, Job, JobProgress, RootInfo, ScanErrorEntry, Schedule } from "../api/types";
 import { ErrorBanner, LoadingState, StatusBadge } from "../components/Feedback";
 import { useAuth } from "../context/AuthContext";
 import { formatBytes, formatDateTime } from "../utils/format";
@@ -658,6 +658,7 @@ function JobsList({ jobs, canManage, onChanged }: { jobs: Job[]; canManage: bool
         <thead>
           <tr>
             <th>Erstellt</th>
+            <th>Start</th>
             <th>Profil</th>
             <th>Status</th>
             <th>Stufe</th>
@@ -674,6 +675,9 @@ function JobsList({ jobs, canManage, onChanged }: { jobs: Job[]; canManage: bool
             <Fragment key={job.id}>
               <tr className="group-row" onClick={() => setExpanded(expanded === job.id ? null : job.id)}>
                 <td>{formatDateTime(job.created_at)}</td>
+                <td className="faint">
+                  {job.triggered_by_schedule_label ? `Zeitplan: ${job.triggered_by_schedule_label}` : "Manuell"}
+                </td>
                 <td>{job.profile}</td>
                 <td>
                   <StatusBadge status={job.state} />
@@ -706,7 +710,7 @@ function JobsList({ jobs, canManage, onChanged }: { jobs: Job[]; canManage: bool
               </tr>
               {sp && (
                 <tr onClick={(e) => e.stopPropagation()}>
-                  <td colSpan={canManage ? 8 : 7} style={{ paddingTop: 0, paddingBottom: 10 }}>
+                  <td colSpan={canManage ? 9 : 8} style={{ paddingTop: 0, paddingBottom: 10 }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                       <span className="faint" style={{ minWidth: 200 }}>
                         {STAGE_LABELS[job.stage] ?? job.stage}
@@ -728,7 +732,7 @@ function JobsList({ jobs, canManage, onChanged }: { jobs: Job[]; canManage: bool
               )}
               {expanded === job.id && (
                 <tr className="member-row">
-                  <td colSpan={canManage ? 8 : 7}>
+                  <td colSpan={canManage ? 9 : 8}>
                     {job.message && <p className="faint">{job.message}</p>}
                     <p className="faint">
                       Bytes verarbeitet: {formatBytes(job.progress.bytes_processed ?? 0)} · Aktuelle Root:{" "}
@@ -765,6 +769,181 @@ function JobsList({ jobs, canManage, onChanged }: { jobs: Job[]; canManage: bool
   );
 }
 
+const WEEKDAY_LABELS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+
+function weekdaysSummary(weekdays: number[]): string {
+  if (weekdays.length === 0) return "täglich";
+  return [...weekdays].sort((a, b) => a - b).map((d) => WEEKDAY_LABELS[d]).join(", ");
+}
+
+function ScheduleForm({ roots, onCreated }: { roots: RootInfo[]; onCreated: () => void }) {
+  const enabledRoots = roots.filter((r) => r.enabled);
+  const [rootId, setRootId] = useState(enabledRoots[0]?.id ?? "");
+  const [profile, setProfile] = useState<"inventory" | "exact" | "name_only" | "fingerprint">("exact");
+  const [timeOfDay, setTimeOfDay] = useState("02:00");
+  const [weekdays, setWeekdays] = useState<number[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (rootId && enabledRoots.some((r) => r.id === rootId)) return;
+    setRootId(enabledRoots[0]?.id ?? "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabledRoots.map((r) => r.id).join(",")]);
+
+  function toggleWeekday(d: number) {
+    setWeekdays((cur) => (cur.includes(d) ? cur.filter((x) => x !== d) : [...cur, d]));
+  }
+
+  async function create() {
+    if (!rootId) {
+      setError("Bitte eine aktivierte Root auswählen.");
+      return;
+    }
+    setError(null);
+    setBusy(true);
+    try {
+      await api.post("/schedules", { root_id: rootId, profile, time_of_day: timeOfDay, weekdays });
+      setWeekdays([]);
+      onCreated();
+    } catch (err) {
+      setError(err instanceof ApiError ? String(err.detail) : "Zeitplan konnte nicht angelegt werden.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (enabledRoots.length === 0) {
+    return <p className="muted">Keine aktivierte Root vorhanden. Erst oben eine Root anlegen und aktivieren.</p>;
+  }
+
+  return (
+    <div>
+      {error && <div className="error-banner">{error}</div>}
+      <div className="toolbar">
+        <div className="field" style={{ marginBottom: 0 }}>
+          <label htmlFor="schedule-root">Root</label>
+          <select id="schedule-root" value={rootId} onChange={(e) => setRootId(e.target.value)}>
+            {enabledRoots.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field" style={{ marginBottom: 0 }}>
+          <label htmlFor="schedule-profile">Profil</label>
+          <select
+            id="schedule-profile"
+            value={profile}
+            onChange={(e) => setProfile(e.target.value as "inventory" | "exact" | "name_only" | "fingerprint")}
+          >
+            <option value="exact">Exakte Duplikate</option>
+            <option value="name_only">Nur Namen</option>
+            <option value="inventory">Nur Inventar</option>
+            <option value="fingerprint">Ähnlichkeitssuche</option>
+          </select>
+        </div>
+        <div className="field" style={{ marginBottom: 0 }}>
+          <label htmlFor="schedule-time">Uhrzeit</label>
+          <input id="schedule-time" type="time" value={timeOfDay} onChange={(e) => setTimeOfDay(e.target.value)} />
+        </div>
+      </div>
+      <div className="field">
+        <label>Wochentage (leer = täglich)</label>
+        <div className="chip-group">
+          {WEEKDAY_LABELS.map((label, d) => (
+            <label key={d} style={{ display: "flex", alignItems: "center", gap: 6, margin: 0 }}>
+              <input type="checkbox" checked={weekdays.includes(d)} onChange={() => toggleWeekday(d)} />
+              {label}
+            </label>
+          ))}
+        </div>
+      </div>
+      <button className="btn" onClick={() => void create()} disabled={busy}>
+        {busy ? "Wird angelegt…" : "Zeitplan anlegen"}
+      </button>
+    </div>
+  );
+}
+
+function SchedulesTable({ schedules, onChanged }: { schedules: Schedule[]; onChanged: () => void }) {
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  async function toggleEnabled(schedule: Schedule) {
+    setBusyId(schedule.id);
+    try {
+      await api.patch(`/schedules/${schedule.id}`, { enabled: !schedule.enabled });
+      onChanged();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function remove(schedule: Schedule) {
+    setBusyId(schedule.id);
+    try {
+      await api.delete(`/schedules/${schedule.id}`);
+      onChanged();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  if (schedules.length === 0) return <p className="muted">Noch keine Zeitpläne angelegt.</p>;
+
+  return (
+    <div className="table-scroll">
+      <table className="data-table">
+        <thead>
+          <tr>
+            <th>Root</th>
+            <th>Profil</th>
+            <th>Uhrzeit</th>
+            <th>Wochentage</th>
+            <th>Status</th>
+            <th>Zuletzt ausgelöst</th>
+            <th>Aktionen</th>
+          </tr>
+        </thead>
+        <tbody>
+          {schedules.map((s) => (
+            <tr key={s.id}>
+              <td>{s.root_label}</td>
+              <td>{s.profile}</td>
+              <td>{s.time_of_day}</td>
+              <td>{weekdaysSummary(s.weekdays)}</td>
+              <td>
+                <StatusBadge status={s.enabled ? "aktiv" : "deaktiviert"} />
+                {s.last_error && (
+                  <p className="faint" style={{ margin: "4px 0 0", color: "var(--color-danger, #c0392b)" }}>
+                    {s.last_error}
+                  </p>
+                )}
+              </td>
+              <td className="faint">{s.last_triggered_at ? formatDateTime(s.last_triggered_at) : "—"}</td>
+              <td>
+                <div className="chip-group">
+                  <button
+                    className="btn btn-secondary btn-small"
+                    disabled={busyId === s.id}
+                    onClick={() => void toggleEnabled(s)}
+                  >
+                    {s.enabled ? "Deaktivieren" : "Aktivieren"}
+                  </button>
+                  <button className="btn btn-danger btn-small" disabled={busyId === s.id} onClick={() => void remove(s)}>
+                    Löschen
+                  </button>
+                </div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export default function ScansPage() {
   const { user } = useAuth();
   const canManage = user?.role === "admin";
@@ -776,12 +955,18 @@ export default function ScansPage() {
     queryFn: () => api.get<Job[]>("/jobs", { limit: 20 }),
     refetchInterval: 3000,
   });
+  const schedulesQuery = useQuery({
+    queryKey: ["schedules"],
+    queryFn: () => api.get<Schedule[]>("/schedules"),
+    enabled: canManage,
+  });
 
   function invalidateAll() {
     void queryClient.invalidateQueries({ queryKey: ["roots"] });
     void queryClient.invalidateQueries({ queryKey: ["roots-discover"] });
     void queryClient.invalidateQueries({ queryKey: ["jobs"] });
     void queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+    void queryClient.invalidateQueries({ queryKey: ["schedules"] });
   }
 
   return (
@@ -818,6 +1003,26 @@ export default function ScansPage() {
         <div className="card">
           <p className="section-title">Scan starten</p>
           <JobCreator roots={rootsQuery.data ?? []} onStarted={invalidateAll} />
+        </div>
+      )}
+
+      {canManage && (
+        <div className="card">
+          <p className="section-title">Geplante Scans</p>
+          <p className="faint" style={{ marginTop: -6, marginBottom: 12 }}>
+            Startet das gewählte Profil auf der gewählten Root automatisch zur angegebenen Uhrzeit (Europe/Berlin).
+            Eine deaktivierte Root wird an diesem Tag übersprungen und als Fehler am Zeitplan vermerkt, statt den Scan
+            fehlschlagen zu lassen.
+          </p>
+          <ScheduleForm roots={rootsQuery.data ?? []} onCreated={invalidateAll} />
+          <div style={{ marginTop: 16 }}>
+            {schedulesQuery.error && <ErrorBanner error={schedulesQuery.error} />}
+            {schedulesQuery.isLoading ? (
+              <LoadingState />
+            ) : (
+              <SchedulesTable schedules={schedulesQuery.data ?? []} onChanged={invalidateAll} />
+            )}
+          </div>
         </div>
       )}
 

@@ -223,10 +223,15 @@ def build_file_summaries(db: Session, file_ids: list[str]) -> dict[str, tuple[st
 
 
 def job_to_out(db: Session, job) -> JobOut:  # noqa: ANN001
-    from app.models import JobRoot, Root as RootModel
+    from app.models import JobRoot, Root as RootModel, Schedule
 
     roots = db.query(JobRoot).filter(JobRoot.job_id == job.id).all()
     root_labels = {r.id: r.label for r in db.query(RootModel).all()}
+    schedule_label = None
+    if job.triggered_by_schedule_id:
+        schedule = db.get(Schedule, job.triggered_by_schedule_id)
+        if schedule is not None:
+            schedule_label = f"{root_labels.get(schedule.root_id, '?')} · {schedule.time_of_day}"
     return JobOut(
         id=job.id,
         profile=job.profile,
@@ -251,4 +256,5 @@ def job_to_out(db: Session, job) -> JobOut:  # noqa: ANN001
             )
             for jr in roots
         ],
+        triggered_by_schedule_label=schedule_label,
     )
