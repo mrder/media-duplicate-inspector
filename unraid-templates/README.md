@@ -12,15 +12,19 @@ läuft:
 Dein Unraid nutzt laut generiertem Befehl bereits den eingebauten
 „dockerMan" (`-l net.unraid.docker.managed=dockerman`) — der liest
 eigene Vorlagen aus `/boot/config/plugins/dockerMan/templates-user/`.
-Per SSH:
+
+**Wichtig:** dockerMan erwartet den Dateinamen zwingend als
+`my-<Name>.xml` (mit `my-`-Präfix), nicht nur `<Name>.xml` — sonst
+wird die Datei ignoriert bzw. eine ältere, automatisch gespeicherte
+Vorlage gleichen Namens weiter verwendet. Per SSH:
 ```bash
-curl -L -o /boot/config/plugins/dockerMan/templates-user/media-duplicate-inspector.xml \
+curl -L -o /boot/config/plugins/dockerMan/templates-user/my-media-duplicate-inspector.xml \
   https://raw.githubusercontent.com/mrder/media-duplicate-inspector/main/unraid-templates/media-duplicate-inspector.xml
 ```
-Danach bei **Add Container** unter „Vorlage"/„Template" `media-duplicate-inspector`
-auswählen — alle Felder sind vorausgefüllt. (Falls dort schon eine
-gleichnamige, automatisch aus deinem ersten manuellen Versuch erzeugte
-Vorlage liegt, überschreibt der Befehl sie mit der korrigierten Version.)
+Danach die **Add Container**-Seite im Browser neu laden (F5, nicht nur
+zurückklicken — die Vorlagenliste wird sonst nicht neu eingelesen) und
+unter „Vorlage"/„Template" `media-duplicate-inspector` auswählen —
+alle Felder sind vorausgefüllt.
 
 ### Weg B: Community-Applications-Plugin „Template Repositories" (falls installiert)
 1. Unraid-WebUI → **Docker**-Tab → **„Template Repositories"**

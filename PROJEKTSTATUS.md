@@ -3,7 +3,7 @@
 Stand: 27.12.2026 · initialer Entwicklungsauftrag
 
 ## Phasen
-- [x] A — Grundgerüst, Auth, Root-Scan, exakte Treffer, UI, CSV (implementiert, automatisiert und manuell getestet; Docker-Build selbst noch ungetestet, siehe unten)
+- [x] A — Grundgerüst, Auth, Root-Scan, exakte Treffer, UI, CSV (implementiert, automatisiert und manuell getestet; Docker-Build + Unraid-Installation erfolgreich auf echtem Host durchgeführt, siehe unten)
 - [ ] B — Fuzzy-Namen, Metadaten, technische Qualitätsmerkmale
 - [ ] C — Jellyfin und weitere optionale Metadaten-Connectoren
 - [ ] D — Bild-, Video- und Audio-Fingerprints
@@ -57,7 +57,9 @@ Nutzerwunsch: alles in GitHub vorbereiten, damit die Installation/Aktualisierung
 - `unraid-templates/media-duplicate-inspector.xml`: fertige Unraid-Docker-Vorlage mit allen Feldern inkl. `<ExtraParams>` für die Sicherheits-Flags, die im vereinfachten Add-Container-Formular fehlen. Zwei Einrichtungswege dokumentiert in `unraid-templates/README.md`: direkt nach `/boot/config/plugins/dockerMan/templates-user/` kopieren (funktioniert ohne Zusatz-Plugin, passend zum beim Nutzer beobachteten dockerMan-Setup) oder über das Community-Applications-Plugin "Template Repositories".
 - XML lokal gegen `xml.dom.minidom` auf Wohlgeformtheit geprüft (kein Unraid-Host hier verfügbar für einen echten Vorlagen-Import-Test).
 
-**Noch offen / ungetestet:** Ob der GitHub-Actions-Lauf tatsächlich grün durchläuft (wird nach diesem Commit per `gh run watch` geprüft und hier nachgetragen), ob die Vorlage in einem echten Unraid korrekt importiert wird, und ob `--user 99:100` zu den tatsächlichen Share-Rechten des Nutzers passt (ggf. anpassen).
+**Verifiziert (28.12.2026):** GitHub-Actions-Lauf war grün (`gh run watch`, 39s). Package-Sichtbarkeit vom Nutzer auf Public gestellt, `docker pull ghcr.io/mrder/media-duplicate-inspector:latest` auf Tower erfolgreich. Beim ersten Vorlagen-Import stimmte der Dateiname nicht mit Unraids Konvention überein: eigene Vorlagen müssen `my-<Name>.xml` heißen (nicht nur `<Name>.xml`), sonst liest dockerMan weiter die alte, beim ersten fehlgeschlagenen manuellen Versuch automatisch erzeugte Kurz-Vorlage. Nach Umbenennen in `my-media-duplicate-inspector.xml` hat Unraid die Vorlage korrekt übernommen (Repository/ExtraParams bestätigt per `cat`/`grep`), Container gestartet, Setup-Seite der echten App im Browser erreichbar und funktionsfähig (Screenshot: „Ersteinrichtung"-Formular mit Token/Benutzername/Passwort). `unraid-templates/README.md` sollte um den `my-`-Präfix-Hinweis ergänzt werden (TODO, siehe Entwicklungsprotokoll).
+
+**Entscheidung zum Erstanmeldungs-Setup:** Nutzer explizit gefragt, ob der einmalige Token-basierte Admin-Anlage-Schritt durch optionale ENV-Variablen (z. B. `MDI_BOOTSTRAP_USERNAME`/`MDI_BOOTSTRAP_PASSWORD`) ersetzbar sein soll. Entscheidung: **beim Token-Verfahren bleiben** — Passwort soll nicht in `docker inspect`/Unraid-Container-Konfiguration/Backups sichtbar landen, passend zu AGENTS.md ("kein Default-Passwort", Secrets nicht in Logs/Exporten). Keine Code-Änderung nötig; der Schritt läuft ohnehin nur einmalig pro Installation (kein Trigger bei jedem Container-Neustart, solange schon ein Admin existiert).
 
 ### Entwicklungsprotokoll
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
