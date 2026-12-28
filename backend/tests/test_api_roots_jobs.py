@@ -230,6 +230,9 @@ def test_full_scan_job_via_api_detects_exact_duplicates(client, app_env):
     dash = resp.json()
     assert dash["indexed_files"] == 3
     assert dash["exact_duplicate_groups"] == 1
+    # Eine der beiden Kopien gilt als Gruppen-Repräsentant (hypothetisch
+    # behalten), nur die andere zählt als Einsparpotenzial.
+    assert dash["estimated_saving_bytes"] == len(content)
 
     resp = client.get("/api/v1/exports/matches")
     assert resp.status_code == 200

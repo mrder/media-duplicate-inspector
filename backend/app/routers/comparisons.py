@@ -17,7 +17,7 @@ from app.schemas import (
     QualityProfileOut,
 )
 from app.security import get_current_user
-from app.serializers import file_to_out
+from app.serializers import estimate_hardlink_aware_saving, file_to_out
 
 router = APIRouter(prefix="/api/v1/comparisons", tags=["comparisons"])
 
@@ -120,27 +120,9 @@ def create_comparison(
     logical_total = sum(f.size_bytes for f in files_by_id.values())
     hypothetical_saving = None
     if payload.chosen_keep_file_ids:
-        kept_ids = set(payload.chosen_keep_file_ids)
-        # Hardlinks belegen keinen zusätzlichen Speicherplatz (docs/02 §5): eine
-        # verworfene Datei spart nur dann wirklich Bytes, wenn ihr Inode nicht
-        # über eine behaltene Datei weiterlebt und sein Speicherplatz nicht schon
-        # über eine andere verworfene Datei mit demselben Inode gezählt wurde.
-        kept_inodes = {
-            (f.dev, f.inode)
-            for fid, f in files_by_id.items()
-            if fid in kept_ids and f.inode is not None and f.dev is not None
-        }
-        seen_inodes: set[tuple[int, int]] = set()
-        hypothetical_saving = 0
-        for fid, f in files_by_id.items():
-            if fid in kept_ids:
-                continue
-            inode_key = (f.dev, f.inode) if f.inode is not None and f.dev is not None else None
-            if inode_key is not None:
-                if inode_key in kept_inodes or inode_key in seen_inodes:
-                    continue
-                seen_inodes.add(inode_key)
-            hypothetical_saving += f.size_bytes
+        hypothetical_saving = estimate_hardlink_aware_saving(
+            list(files_by_id.values()), set(payload.chosen_keep_file_ids)
+        )
 
     return ComparisonOut(
         files=comparison_files,

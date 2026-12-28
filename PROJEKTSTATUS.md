@@ -359,3 +359,25 @@ Nutzerwunsch: "Phase D musst du definitiv noch rein bringen, denn es geht ja gen
 |---|---|---|---|
 | 28.12.2026 | Phase D: Bild-/Video-/Audio-Fingerprints (`image_phash`/`video_phash`/`audio_chromaprint`), neues Profil `fingerprint`, Migration `a3f6c9d1e204`, neue Module `fingerprint_extractor.py`/`fingerprint_matcher.py`, neue Treffer-Karte im Frontend | pytest 146/4 skipped (23 neue Tests), ruff clean, tsc+Build grün, Browser-E2E (Ähnlichkeitspaar korrekt erkannt, Score 100) | Keine Zeitversatzsuche bei Video, keine Crop-/Rotationstoleranz bei Bildern, kein persistenter Index |
 | 28.12.2026 | Fix: CompareMatrix-Absturz (`Converting circular structure to JSON` in `rowIsIdentical`) bei jedem Dateivergleich — vorbestehender, von Phase D unabhängiger Bug, dabei entdeckt | tsc+Build grün, Browser-E2E (Vergleichsmatrix, Behalten-Checkbox, Nur-Unterschiede-Filter alle fehlerfrei) | — |
+
+## Dashboard-Kachel "Geschätztes Einsparpotenzial" (28.12.2026)
+
+Nutzerwunsch (nach Phase D priorisiert): "Geschätztes Einsparpotenzial als Dashboard-Kachel (Summe über alle offenen Duplikat-Gruppen). Das klingt gut."
+
+**Definition:** Summe über alle **offenen** `exact_duplicate`-Gruppen (keine Review oder Review-Status `open` — sobald eine Gruppe als `reviewed`/`intentional_variant`/`not_duplicate` markiert ist, zählt sie nicht mehr mit, der Nutzer hat sich bereits damit befasst) von jeweils (Summe aller Mitgliedsgrößen − Größe des Gruppen-Repräsentanten, der hypothetisch "behalten" wird). Hardlink-Dateien, die sich denselben Inode mit der behaltenen Datei oder einer anderen bereits gezählten verworfenen Datei teilen, zählen **nicht** doppelt (docs/02 §5) — dieselbe Logik, die bisher schon für die Vergleichsmatrix galt, jetzt als gemeinsamer Helfer `estimate_hardlink_aware_saving()` in `app/serializers.py` (von `/comparisons` und `/dashboard` genutzt, kein duplizierter Code mehr). Ausdrücklich als **rein hypothetisch** gekennzeichnet (Hinweistext unter der Kachel) — keine echte Speicherplatzmessung, keine Dateiänderung.
+
+**Backend:** neue Funktion `estimated_open_duplicate_saving_bytes(db)` in `app/serializers.py`; neues Feld `estimated_saving_bytes` in `DashboardOut`/`GET /api/v1/dashboard`.
+
+**Frontend:** neue Kachel auf der Übersicht-Seite neben "Exakte Duplikatgruppen", mit erklärendem Hinweistext darunter.
+
+**Testnachweise:**
+- Bestehender Dashboard-Test erweitert (`test_api_roots_jobs.py`): Kachel zeigt die Größe der einen überzähligen Kopie.
+- Neue Datei `tests/test_dashboard_savings.py` (2 Tests): Hardlink-Mitglied einer Gruppe zählt nicht mit (nur die echte dritte Kopie); eine als "Geprüft" markierte Gruppe fällt vollständig aus der Summe.
+- `pytest -q` → **148 passed, 4 skipped** (2 neue Tests), `ruff check app tests` → "All checks passed!".
+- Frontend: `npx tsc --noEmit` + `npm run build` fehlerfrei.
+- **Manueller Browser-E2E**: Kachel zeigt korrekt 5.47 KiB (eine Kopie) bei einer offenen exakten Duplikatgruppe; nach "Review speichern" mit Status "Geprüft" sinkt die Kachel sofort auf 0 B.
+
+### Entwicklungsprotokoll (Fortsetzung 8)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 28.12.2026 | Dashboard-Kachel "Geschätztes Einsparpotenzial" (Summe über offene exakte Duplikatgruppen, hardlink-aware, Review-Status-sensitiv); gemeinsamer Helfer `estimate_hardlink_aware_saving()` für `/comparisons` und `/dashboard` | pytest 148/4 skipped (2 neue Tests), ruff clean, tsc+Build grün, Browser-E2E (5.47 KiB → 0 B nach Review) | — |

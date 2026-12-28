@@ -272,6 +272,7 @@ export interface DashboardInfo {
   empty_files: number;
   exact_duplicate_groups: number;
   open_reviews: number;
+  estimated_saving_bytes: number;
   last_completed_job_at: string | null;
   active_job: Job | null;
   root_status: RootInfo[];

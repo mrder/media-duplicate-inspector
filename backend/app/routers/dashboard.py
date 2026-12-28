@@ -8,7 +8,7 @@ from app.db import get_db
 from app.models import File, Group, Job, Review, Root, User
 from app.schemas import DashboardOut
 from app.security import get_current_user
-from app.serializers import job_to_out, root_to_out
+from app.serializers import estimated_open_duplicate_saving_bytes, job_to_out, root_to_out
 
 router = APIRouter(prefix="/api/v1", tags=["dashboard"])
 
@@ -25,6 +25,7 @@ def dashboard(db: Session = Depends(get_db), _user: User = Depends(get_current_u
     )
     exact_groups = db.query(func.count(Group.id)).filter(Group.type == "exact_duplicate").scalar() or 0
     open_reviews = db.query(func.count(Review.id)).filter(Review.status == "open").scalar() or 0
+    estimated_saving_bytes = estimated_open_duplicate_saving_bytes(db)
     last_job = (
         db.query(Job)
         .filter(Job.state.in_(["completed", "completed_with_errors"]))
@@ -46,6 +47,7 @@ def dashboard(db: Session = Depends(get_db), _user: User = Depends(get_current_u
         empty_files=int(empty_files),
         exact_duplicate_groups=int(exact_groups),
         open_reviews=int(open_reviews),
+        estimated_saving_bytes=int(estimated_saving_bytes),
         last_completed_job_at=last_job.finished_at if last_job else None,
         active_job=job_to_out(db, active_job) if active_job else None,
         root_status=[root_to_out(r) for r in roots],

@@ -5,7 +5,7 @@ import json
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.models import File, Media, Root
+from app.models import File, Group, GroupMember, Media, Review, Root
 from app.schemas import FileOut, JobOut, JobRootOut, MatchOut, MediaOut, RootOut
 
 _UNSET = object()
@@ -26,6 +26,77 @@ def root_to_out(root: Root) -> RootOut:
         created_at=root.created_at,
         updated_at=root.updated_at,
     )
+
+
+def estimate_hardlink_aware_saving(files: list[File], kept_file_ids: set[str]) -> int:
+    """Summe der Bytes aller nicht behaltenen Dateien in `files`.
+
+    Ein Hardlink belegt keinen zusätzlichen Speicherplatz (docs/02 §5): eine
+    verworfene Datei spart nur dann wirklich Bytes, wenn ihr Inode nicht über
+    eine behaltene Datei weiterlebt und sein Speicherplatz nicht schon über
+    eine andere verworfene Datei mit demselben Inode gezählt wurde. Gemeinsame
+    Logik für `/comparisons` (nutzerseitige Behaltensauswahl) und die
+    Dashboard-Kachel "Geschätztes Einsparpotenzial" (Gruppen-Repräsentant als
+    Behaltensauswahl).
+    """
+    kept_inodes = {
+        (f.dev, f.inode) for f in files if f.id in kept_file_ids and f.inode is not None and f.dev is not None
+    }
+    seen_inodes: set[tuple[int, int]] = set()
+    total = 0
+    for f in files:
+        if f.id in kept_file_ids:
+            continue
+        inode_key = (f.dev, f.inode) if f.inode is not None and f.dev is not None else None
+        if inode_key is not None:
+            if inode_key in kept_inodes or inode_key in seen_inodes:
+                continue
+            seen_inodes.add(inode_key)
+        total += f.size_bytes
+    return total
+
+
+def estimated_open_duplicate_saving_bytes(db: Session) -> int:
+    """Summe des hypothetischen Einsparpotenzials über alle offenen exakten
+    Duplikatgruppen (Dashboard-Kachel "Geschätztes Einsparpotenzial").
+
+    "Offen" heißt: keine Review dafür oder Review-Status "open" — sobald eine
+    Gruppe als reviewed/intentional_variant/not_duplicate markiert wurde, zählt
+    sie nicht mehr mit (der Nutzer hat sich bereits damit befasst). Je Gruppe
+    gilt der `representative_file_id` als hypothetisch "behalten"; Hardlinks
+    werden über `estimate_hardlink_aware_saving` nicht doppelt gezählt. Rein
+    informativ/hypothetisch, keine echte Speicherplatzmessung (docs/02 §5) —
+    es wird keine Datei verändert oder gelöscht.
+    """
+    non_open_group_ids = {
+        r.target_id
+        for r in db.query(Review.target_id).filter(Review.target_type == "group", Review.status != "open")
+    }
+    q = db.query(Group).filter(Group.type == "exact_duplicate")
+    if non_open_group_ids:
+        q = q.filter(Group.id.notin_(non_open_group_ids))
+    groups = q.all()
+    if not groups:
+        return 0
+    group_ids = [g.id for g in groups]
+    members = (
+        db.query(GroupMember.group_id, File)
+        .join(File, File.id == GroupMember.file_id)
+        .filter(GroupMember.group_id.in_(group_ids))
+        .all()
+    )
+    files_by_group: dict[str, list[File]] = {}
+    for group_id, f in members:
+        files_by_group.setdefault(group_id, []).append(f)
+
+    total = 0
+    for group in groups:
+        files = files_by_group.get(group.id, [])
+        if not files:
+            continue
+        kept_ids = {group.representative_file_id} if group.representative_file_id else {files[0].id}
+        total += estimate_hardlink_aware_saving(files, kept_ids)
+    return total
 
 
 def _has_hardlink_sibling(db: Session, f: File) -> bool:

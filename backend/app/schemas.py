@@ -335,6 +335,7 @@ class DashboardOut(BaseModel):
     empty_files: int
     exact_duplicate_groups: int
     open_reviews: int
+    estimated_saving_bytes: int
     last_completed_job_at: datetime | None
     active_job: JobOut | None
     root_status: list[RootOut]

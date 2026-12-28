@@ -54,6 +54,10 @@ export default function DashboardPage() {
                 <div className="value">{data.exact_duplicate_groups.toLocaleString("de-DE")}</div>
               </div>
               <div className="stat-tile">
+                <div className="label">Geschätztes Einsparpotenzial</div>
+                <div className="value">{formatBytes(data.estimated_saving_bytes)}</div>
+              </div>
+              <div className="stat-tile">
                 <div className="label">Offene Reviews</div>
                 <div className="value">{data.open_reviews.toLocaleString("de-DE")}</div>
               </div>
@@ -68,6 +72,14 @@ export default function DashboardPage() {
                 </div>
               </div>
             </div>
+          )}
+
+          {data.indexed_files > 0 && (
+            <p className="faint" style={{ marginTop: -4 }}>
+              Geschätztes Einsparpotenzial: Summe über alle noch offenen (nicht geprüften) exakten
+              Duplikatgruppen, ein Exemplar je Gruppe hypothetisch behalten. Rein hypothetische Berechnung im
+              App-Index, keine echte Speicherplatzmessung und keine Dateiänderung.
+            </p>
           )}
 
           {data.active_job && (
