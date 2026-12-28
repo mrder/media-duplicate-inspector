@@ -61,6 +61,12 @@ Nutzerwunsch: alles in GitHub vorbereiten, damit die Installation/Aktualisierung
 
 **Entscheidung zum Erstanmeldungs-Setup:** Nutzer explizit gefragt, ob der einmalige Token-basierte Admin-Anlage-Schritt durch optionale ENV-Variablen (z. B. `MDI_BOOTSTRAP_USERNAME`/`MDI_BOOTSTRAP_PASSWORD`) ersetzbar sein soll. Entscheidung: **beim Token-Verfahren bleiben** — Passwort soll nicht in `docker inspect`/Unraid-Container-Konfiguration/Backups sichtbar landen, passend zu AGENTS.md ("kein Default-Passwort", Secrets nicht in Logs/Exporten). Keine Code-Änderung nötig; der Schritt läuft ohnehin nur einmalig pro Installation (kein Trigger bei jedem Container-Neustart, solange schon ein Admin existiert).
 
+Auf Nutzerwunsch zusätzlich umgesetzt: `ensure_bootstrap_token()` loggt den Tokenwert jetzt zusätzlich im Klartext (zuvor nur Dateipfad referenziert), damit er über Unraids WebUI-Logs ohne SSH/Konsole abrufbar ist. Sicherheitsabwägung: `POST /api/v1/auth/setup` lehnt jeden Versuch ab, sobald irgendein User existiert (unabhängig vom Tokenwert), die Datei wird nach erfolgreichem Setup gelöscht — der Token ist nur bis zur ersten Admin-Anlage gültig, und wer die Container-Logs lesen kann, hat ohnehin schon volle Hostkontrolle.
+
+### Zwei Bugs aus dem Live-Test auf Unraid behoben (28.12.2026)
+1. **Login nach Setup schlug mit „Nicht angemeldet" fehl:** Ursache war `MDI_COOKIE_SECURE=1` (Image-Default) bei Zugriff über reines `http://` ohne TLS-Proxy — der Browser verwarf den Session-Cookie stillschweigend. Der Admin-Account wurde dabei korrekt angelegt, nur das automatische Einloggen scheiterte; ein zweiter Versuch zeigte dann irreführend „Token ungültig" (weil der Token nach erfolgreicher Anlage schon gelöscht war). Fix: `unraid-templates/media-duplicate-inspector.xml` und `examples/compose.example.yml` setzen jetzt explizit `MDI_COOKIE_SECURE=0` als Default für direkten LAN-Zugriff, mit Hinweis, bei vorgeschaltetem TLS-Reverse-Proxy auf `1` zu stellen.
+2. **`/setup`, `/scans`, `/treffer` usw. gaben beim Direktaufruf/Neuladen einen harten 404 zurück:** Die `StaticFiles`-Mount kennt keine SPA-Fallback-Logik. Fix: eigene `_SPAStaticFiles`-Klasse in `app/main.py` liefert für alle Nicht-API-GET-404s `index.html` aus, damit React Router die Route im Browser übernehmen kann; echte falsche `/api/v1/...`-Pfade bleiben ein normaler 404. Manuell gegen die echte App verifiziert (siehe Entwicklungsprotokoll).
+
 ### Entwicklungsprotokoll
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
