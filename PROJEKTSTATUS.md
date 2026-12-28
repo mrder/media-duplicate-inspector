@@ -234,4 +234,26 @@ Die drei beim letzten Abgleich bewusst zurückgestellten Punkte sind jetzt ebenf
 |---|---|---|---|
 | 28.12.2026 | Slice 4: letzte 3 der 7 Audit-Lücken geschlossen — Pro-Job-Filter (Medienart/Endung/Mindestgröße/Namensschwelle/Kandidatenlimit, wirkt nur auf Neuinventarisierung dieses Jobs), CSV-Export für Namens-Kandidatenpaare (`method=name_fuzzy`), eigene Berichte-Seite (letzte Scans, Fehler, Trefferänderungen, Exporte) | pytest 116/4 skipped, ruff clean, tsc+build clean, Browser-E2E auf siebtem Scratch-Server (Filter wirkt End-to-End über die UI, Berichte-Seite zeigt echte Daten, beide Exporte per curl verifiziert) | Docker-Build ungetestet (minimales Risiko); `exclude_globs` bisher wirkungslos (beiläufig entdeckt, nicht Teil dieses Auftrags); Produktivserver hat das zuvor gebaute Image noch nicht gezogen |
 
+## Root-Löschen blieb bei großer Bibliothek hängen (28.12.2026, Fehlerbericht vom echten Server)
+
+Nutzer meldete auf dem echten Server: eine fälschlich auf `/scan` (statt einen Unterordner) zeigende Root namens "Media" ließ sich nicht entfernen ("Root konnte nicht entfernt werden", nach langem Warten) — und blockierte dadurch weiterhin jede neue, korrekt abgegrenzte Root über die Überschneidungsprüfung (bereits bekanntes, älteres Verhalten, kein neuer Fehler: die Überschneidungsmeldung ist *Folge* der feststeckenden Root, keine eigene Ursache).
+
+**Ursache gefunden:** `matches.right_file_id` und `group_members.file_id` hatten keinen eigenen Index — beide stecken nur als *zweite* Spalte in einem Unique-Index (`left_file_id, right_file_id, …` bzw. `group_id, file_id`), für ein Lookup nach dieser Spalte allein also nicht nutzbar. `DELETE /api/v1/roots/{id}` löscht die Root per `db.delete(root)` + `db.commit()` und verlässt sich vollständig auf SQLites `ON DELETE CASCADE` (so vorgesehen, siehe Code-Kommentar im Router). Für jede einzelne kaskadierend gelöschte Datei musste SQLite ohne diese Indizes einen **vollen Tabellenscan** über `matches` (um Treffer zu finden, in denen die Datei die rechte Seite ist) bzw. `group_members` ausführen — bei einer Bibliothek mit zehntausenden Dateien und entsprechend vielen Treffern/Gruppenmitgliedern (siehe reale Zahlen in `project_local_features`-Notizen: >120.000 entdeckte Dateien) praktisch nie fertig werdend. Per `EXPLAIN QUERY PLAN` bestätigt: vorher `SCAN matches`/`SCAN group_members`, nach dem Fix `SEARCH … USING INDEX ix_matches_right_file_id`/`ix_group_members_file_id`.
+
+**Fix:** zwei neue Indizes (`app/models.py`, Migration `e091a69b5777`): `ix_matches_right_file_id` auf `matches.right_file_id`, `ix_group_members_file_id` auf `group_members.file_id`. Keine Verhaltensänderung, reine Performance-/Korrektheitskorrektur — läuft beim nächsten Containerstart automatisch mit (`alembic upgrade head` im Entrypoint).
+
+**Testnachweise:**
+- Migration isoliert geprüft: `upgrade head` → `downgrade -1` → erneut `upgrade head`, alle drei fehlerfrei.
+- `EXPLAIN QUERY PLAN` vorher/nachher direkt gegenübergestellt (siehe oben) — als eigener automatisierter Test (`test_cascade_delete_lookups_use_an_index_not_a_full_table_scan`) hinterlegt, damit ein künftiges Entfernen dieser Indizes sofort aufgefallen würde, auch ohne Daten in Produktionsgröße.
+- Neuer funktionaler Test über die echte API (`test_delete_root_cascades_cleanly_when_file_is_right_side_of_match`): Root mit einer Datei, die bewusst die *rechte* Seite eines Treffers und Mitglied einer Gruppe ist (genau der vorher ungeprüfte Pfad) — Löschen über `DELETE /api/v1/roots/{id}` erfolgreich, Datei/Treffer/Gruppenmitgliedschaft vollständig weg, eine zweite, unbeteiligte Root samt ihrer Datei bleibt unberührt.
+- `pytest -q` → **118 passed, 4 skipped** (116 vorher; 2 neue Tests), `ruff check app tests` → "All checks passed!". Kein Frontend-Code geändert, daher kein erneuter `tsc`/Build nötig.
+- Docker-Build **ungetestet** (keine Docker-CLI in dieser Umgebung) — reine Indexänderung, minimales Risiko.
+
+**Für den Nutzer auf dem echten Server:** Nach dem Container-Update (neues Image ziehen, siehe Abschnitt oben) sollte das Entfernen der fehlkonfigurierten "Media"-Root jetzt schnell durchlaufen; danach ist der Pfad für "Wurzel 2"/"Wurzel 3" wieder frei, ohne dass an der Überschneidungsprüfung selbst etwas geändert werden musste.
+
+### Entwicklungsprotokoll (Fortsetzung 3)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 28.12.2026 | Fehlende Indizes auf `matches.right_file_id`/`group_members.file_id` ergänzt (Migration `e091a69b5777`) — behebt praktisch unendlich langsames Löschen einer Root mit vielen Dateien (voller Tabellenscan statt Indexsuche bei der Kaskade), live auf dem echten Server als "Root konnte nicht entfernt werden" aufgetreten | pytest 118/4 skipped (2 neue Tests: Query-Plan-Regressionstest, funktionaler Kaskaden-Test über echte API), ruff clean, Migration up/down/up geprüft, `EXPLAIN QUERY PLAN` vorher (SCAN) / nachher (SEARCH USING INDEX) gegenübergestellt | Docker-Build ungetestet (minimales Risiko); Nutzer muss nach Image-Update die "Media"-Root erneut zu löschen versuchen |
+
 Bei jeder Phase aktualisieren: konkrete Dateien, Entscheidungen, Testkommandos und Ergebnisse, bekannte Fehler, nächste Schritte.

@@ -338,6 +338,108 @@ def test_delete_root_frees_path_for_new_overlapping_root(client, app_env):
     assert resp.status_code == 201, resp.text
 
 
+def test_cascade_delete_lookups_use_an_index_not_a_full_table_scan(app_env):
+    """Direkter Regressionstest für die eigentliche Ursache: ohne
+    `ix_matches_right_file_id`/`ix_group_members_file_id` sucht SQLite beim
+    Kaskaden-Löschen einer Root mit vielen Dateien per vollem Tabellenscan
+    über `matches`/`group_members` — bei einer großen Bibliothek praktisch
+    nie fertig werdend. Prüft den Query-Plan direkt, damit ein künftiges
+    Entfernen dieser Indizes sofort auffällt, auch ohne Daten in Skalengröße."""
+    import sqlite3
+
+    from app.config import get_settings
+    from app.db import get_sessionmaker
+
+    # Tabellen anlegen (Migrationen laufen in Tests nicht, app_env legt das
+    # Schema per Base.metadata.create_all an) und Verbindung schließen, bevor
+    # dieselbe Datei außerhalb von SQLAlchemy geöffnet wird.
+    get_sessionmaker()
+    con = sqlite3.connect(str(get_settings().sqlite_path))
+    try:
+        plan = con.execute("EXPLAIN QUERY PLAN DELETE FROM matches WHERE right_file_id = 'x'").fetchall()
+        assert any("ix_matches_right_file_id" in str(row) for row in plan), plan
+        plan = con.execute("EXPLAIN QUERY PLAN DELETE FROM group_members WHERE file_id = 'x'").fetchall()
+        assert any("ix_group_members_file_id" in str(row) for row in plan), plan
+    finally:
+        con.close()
+
+
+def test_delete_root_cascades_cleanly_when_file_is_right_side_of_match(client, app_env):
+    """Regression: Löschen einer Root mit indizierten Dateien blieb praktisch
+    hängen (voller Tabellenscan statt Indexsuche), sobald eine ihrer Dateien
+    die *rechte* Seite eines Treffers war oder Mitglied einer Gruppe —
+    `matches.right_file_id`/`group_members.file_id` hatten keinen eigenen
+    Index (nur als zweite Spalte eines Unique-Index, für ein Lookup nach
+    dieser Spalte allein nicht nutzbar). Migration `e091a69b5777` behebt das;
+    dieser Test prüft die tatsächliche Kaskade über die echte API, nicht nur
+    den Query-Plan."""
+    from app.db import get_sessionmaker
+    from app.models import File, Group, GroupMember, MatchRecord, Root
+
+    setup_admin(client)
+    headers = _csrf_headers(client)
+    root_dir = app_env["scan_base"] / "zuloeschen"
+    root_dir.mkdir()
+    other_dir = app_env["scan_base"] / "andere_root"
+    other_dir.mkdir()
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = Root(label="ZuLoeschen", container_path=str(root_dir), enabled=True, validation_status="ok")
+        other_root = Root(label="Andere", container_path=str(other_dir), enabled=True, validation_status="ok")
+        db.add_all([root, other_root])
+        db.commit()
+        db.refresh(root)
+        db.refresh(other_root)
+
+        file_in_target_root = File(
+            root_id=root.id, relative_path="a.dat", size_bytes=10, mtime_ns=0,
+            extension="dat", media_type="other", stat_signature="a",
+        )
+        file_in_other_root = File(
+            root_id=other_root.id, relative_path="b.dat", size_bytes=10, mtime_ns=0,
+            extension="dat", media_type="other", stat_signature="b",
+        )
+        db.add_all([file_in_target_root, file_in_other_root])
+        db.commit()
+        db.refresh(file_in_target_root)
+        db.refresh(file_in_other_root)
+
+        # Datei der zu löschenden Root ist bewusst die *rechte* Seite —
+        # genau der bisher ungeprüfte Pfad (right_file_id ohne eigenen Index).
+        match = MatchRecord(
+            left_file_id=file_in_other_root.id,
+            right_file_id=file_in_target_root.id,
+            method="full_hash",
+            algorithm_version="sha256-v1",
+            category="exact_duplicate",
+        )
+        group = Group(type="exact_duplicate", stable_key="k1")
+        db.add_all([match, group])
+        db.commit()
+        db.refresh(group)
+        db.add(GroupMember(group_id=group.id, file_id=file_in_target_root.id, role="member"))
+        db.commit()
+
+        root_id = root.id
+        match_id = match.id
+        file_id = file_in_target_root.id
+        other_root_id = other_root.id
+        other_file_id = file_in_other_root.id
+
+    resp = client.delete(f"/api/v1/roots/{root_id}", headers=headers)
+    assert resp.status_code == 204, resp.text
+
+    with session_local() as db:
+        assert db.get(Root, root_id) is None
+        assert db.get(File, file_id) is None
+        assert db.get(MatchRecord, match_id) is None
+        assert db.query(GroupMember).filter(GroupMember.file_id == file_id).count() == 0
+        # Die andere Root und ihre Datei bleiben unberührt.
+        assert db.get(Root, other_root_id) is not None
+        assert db.get(File, other_file_id) is not None
+
+
 def test_delete_root_requires_admin(client, app_env):
     setup_admin(client)
     headers = _csrf_headers(client)

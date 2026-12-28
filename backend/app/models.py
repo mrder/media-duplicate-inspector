@@ -229,7 +229,16 @@ class Group(Base):
 
 class GroupMember(Base):
     __tablename__ = "group_members"
-    __table_args__ = (UniqueConstraint("group_id", "file_id", name="uq_group_member"),)
+    __table_args__ = (
+        UniqueConstraint("group_id", "file_id", name="uq_group_member"),
+        # `file_id` steht hier nur als zweite Spalte im Unique-Index oben, der
+        # damit für ein Lookup/Kaskaden-Löschen nach file_id allein (z. B. beim
+        # Entfernen einer Root mit sehr vielen Dateien) nicht nutzbar ist —
+        # ohne diesen eigenen Index führt SQLite dafür einen vollen
+        # Tabellenscan aus, pro gelöschter Datei. Fehlte bisher und machte das
+        # Löschen großer Roots praktisch unbrauchbar langsam.
+        Index("ix_group_members_file_id", "file_id"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     group_id: Mapped[str] = mapped_column(String(36), ForeignKey("groups.id", ondelete="CASCADE"))
@@ -243,6 +252,13 @@ class MatchRecord(Base):
         UniqueConstraint(
             "left_file_id", "right_file_id", "method", "algorithm_version", name="uq_match"
         ),
+        # `right_file_id` ist nur die zweite Spalte im Unique-Index oben und
+        # damit für ein Lookup/Kaskaden-Löschen nach right_file_id allein
+        # nicht nutzbar (left_file_id dagegen schon, als führende Spalte) —
+        # ohne diesen eigenen Index führt SQLite beim Entfernen einer Root
+        # pro gelöschter Datei einen vollen Tabellenscan über alle Treffer
+        # aus, um Paare zu finden, in denen die Datei die *rechte* Seite ist.
+        Index("ix_matches_right_file_id", "right_file_id"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
