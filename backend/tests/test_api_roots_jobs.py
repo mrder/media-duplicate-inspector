@@ -20,6 +20,24 @@ def test_create_root_rejects_path_outside_scan_base(client, app_env):
     assert resp.status_code == 400
 
 
+def test_create_root_rejects_scan_base_itself(client, app_env):
+    """Der gesamte Scan-Basisordner selbst (nicht einer seiner Unterordner)
+    darf nicht als Root angelegt werden — genau das passierte auf dem echten
+    Server (Root "Media" = /scan), blockierte danach dauerhaft jede korrekt
+    abgegrenzte Root über die Überschneidungsprüfung und ließ sich wegen
+    eines separaten Performance-Fehlers (siehe PROJEKTSTATUS.md) auch nicht
+    mehr entfernen."""
+    setup_admin(client)
+    resp = client.post(
+        "/api/v1/roots",
+        json={"label": "Media", "container_path": str(app_env["scan_base"])},
+        headers=_csrf_headers(client),
+    )
+    assert resp.status_code == 400
+    assert "Scan-Basisordner" in resp.json()["detail"]
+    assert client.get("/api/v1/roots").json() == []
+
+
 def test_create_root_rejects_traversal_segments(client):
     setup_admin(client)
     resp = client.post(
@@ -73,6 +91,66 @@ def test_discover_lists_unconfigured_subdirs_and_excludes_configured(client, app
     names = {d["name"] for d in resp.json()}
     assert "filme" not in names
     assert "serien" in names
+
+
+def test_browse_scan_base_descends_and_flags_configured_roots(client, app_env):
+    """Verzeichnis-Browser ab scan_base: Nutzer klickt sich durch Unterordner
+    statt den Container-Pfad blind einzutippen; schon konfigurierte Roots
+    sind klar markiert, damit nicht versehentlich dieselbe oder eine
+    überlappende Root doppelt entsteht."""
+    setup_admin(client)
+    headers = _csrf_headers(client)
+    scan_base = app_env["scan_base"]
+    make_root_dir(scan_base, "wurzel1/filme")
+    make_root_dir(scan_base, "wurzel1/serien")
+
+    resp = client.get("/api/v1/roots/browse")
+    assert resp.status_code == 200, resp.text
+    top = resp.json()
+    assert top["is_scan_base"] is True
+    assert top["already_root"] is False
+    assert {e["name"] for e in top["entries"]} == {"wurzel1"}
+
+    resp = client.get("/api/v1/roots/browse", params={"relative_path": "wurzel1"})
+    assert resp.status_code == 200, resp.text
+    nested = resp.json()
+    assert nested["container_path"] == str(scan_base / "wurzel1")
+    assert {e["name"] for e in nested["entries"]} == {"filme", "serien"}
+    assert all(e["already_root"] is False for e in nested["entries"])
+
+    create_resp = client.post(
+        "/api/v1/roots",
+        json={"label": "Filme", "container_path": str(scan_base / "wurzel1" / "filme")},
+        headers=headers,
+    )
+    assert create_resp.status_code == 201, create_resp.text
+
+    resp = client.get("/api/v1/roots/browse", params={"relative_path": "wurzel1"})
+    by_name = {e["name"]: e for e in resp.json()["entries"]}
+    assert by_name["filme"]["already_root"] is True
+    assert by_name["filme"]["already_root_label"] == "Filme"
+    assert by_name["serien"]["already_root"] is False
+
+
+def test_browse_scan_base_rejects_traversal(client, app_env):
+    setup_admin(client)
+    resp = client.get("/api/v1/roots/browse", params={"relative_path": "../etc"})
+    assert resp.status_code == 400
+
+
+def test_viewer_cannot_browse_scan_base(client, app_env):
+    setup_admin(client)
+    headers = _csrf_headers(client)
+    resp = client.post(
+        "/api/v1/users",
+        json={"username": "viewer3", "password": "correct horse battery staple", "role": "viewer"},
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+    client.cookies.clear()
+    login(client, "viewer3", "correct horse battery staple")
+    resp = client.get("/api/v1/roots/browse")
+    assert resp.status_code == 403
 
 
 def test_viewer_cannot_discover_roots(client, app_env):
@@ -291,18 +369,18 @@ def test_root_overlap_blocks_creation_even_when_existing_root_disabled(client, a
     das ist beabsichtigt, keine Falschmeldung."""
     setup_admin(client)
     headers = _csrf_headers(client)
-    make_root_dir(app_env["scan_base"], "wurzel1")
+    make_root_dir(app_env["scan_base"], "wurzel1/nested")
 
     resp = client.post(
         "/api/v1/roots",
-        json={"label": "Media", "container_path": str(app_env["scan_base"]), "enabled": False},
+        json={"label": "Media", "container_path": str(app_env["scan_base"] / "wurzel1"), "enabled": False},
         headers=headers,
     )
     assert resp.status_code == 201, resp.text
 
     resp = client.post(
         "/api/v1/roots",
-        json={"label": "wurzel1", "container_path": str(app_env["scan_base"] / "wurzel1")},
+        json={"label": "nested", "container_path": str(app_env["scan_base"] / "wurzel1" / "nested")},
         headers=headers,
     )
     assert resp.status_code == 409
@@ -310,19 +388,33 @@ def test_root_overlap_blocks_creation_even_when_existing_root_disabled(client, a
 
 
 def test_delete_root_frees_path_for_new_overlapping_root(client, app_env):
-    """Die eigentliche Lösung für den obigen Fall: die fehlkonfigurierte Root
-    löschen (nur App-Index, keine Quelldatei betroffen), danach ist der
-    Pfad wieder frei für eine korrekt abgegrenzte Root."""
+    """Die eigentliche Lösung für den obigen Fall: eine fehlkonfigurierte
+    Root löschen (nur App-Index, keine Quelldatei betroffen), danach ist der
+    Pfad wieder frei für eine korrekt abgegrenzte Root.
+
+    Eine Root auf dem gesamten scan_base selbst lässt sich seit der
+    Schutzregel in `create_root` nicht mehr neu anlegen (siehe
+    `test_create_root_rejects_scan_base_itself`) — genau so eine Root kann
+    aber aus einer älteren Version bereits in der DB stehen (live beim
+    Nutzer aufgetreten), daher hier bewusst direkt in der DB simuliert statt
+    über die jetzt blockierende API."""
+    from app.db import get_sessionmaker
+    from app.models import Root
+
     setup_admin(client)
     headers = _csrf_headers(client)
     make_root_dir(app_env["scan_base"], "wurzel1")
 
-    resp = client.post(
-        "/api/v1/roots",
-        json={"label": "Media", "container_path": str(app_env["scan_base"]), "enabled": False},
-        headers=headers,
-    )
-    root_id = resp.json()["id"]
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        legacy_root = Root(
+            label="Media", container_path=str(app_env["scan_base"]), enabled=False,
+            validation_status="ok",
+        )
+        db.add(legacy_root)
+        db.commit()
+        db.refresh(legacy_root)
+        root_id = legacy_root.id
 
     resp = client.delete(f"/api/v1/roots/{root_id}", headers=headers)
     assert resp.status_code == 204
@@ -443,9 +535,10 @@ def test_delete_root_cascades_cleanly_when_file_is_right_side_of_match(client, a
 def test_delete_root_requires_admin(client, app_env):
     setup_admin(client)
     headers = _csrf_headers(client)
+    make_root_dir(app_env["scan_base"], "wurzel1")
     resp = client.post(
         "/api/v1/roots",
-        json={"label": "Media", "container_path": str(app_env["scan_base"]), "enabled": False},
+        json={"label": "Media", "container_path": str(app_env["scan_base"] / "wurzel1"), "enabled": False},
         headers=headers,
     )
     root_id = resp.json()["id"]

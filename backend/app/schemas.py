@@ -69,6 +69,28 @@ class DiscoveredRootOut(BaseModel):
     validation_message: str
 
 
+class BrowseEntryOut(BaseModel):
+    """Ein Unterordner beim Durchklicken des Verzeichnis-Browsers (nie eine
+    Datei oder ein Symlink — für die Root-Auswahl irrelevant/nicht gefolgt)."""
+
+    name: str
+    container_path: str
+    already_root: bool
+    already_root_label: str | None = None
+
+
+class BrowseResultOut(BaseModel):
+    """Der aktuell angezeigte Ordner des Verzeichnis-Browsers (ab scan_base),
+    zum Auswählen eines Root-Pfads ohne ihn blind eintippen zu müssen."""
+
+    relative_path: str
+    container_path: str
+    is_scan_base: bool
+    already_root: bool
+    already_root_label: str | None = None
+    entries: list[BrowseEntryOut]
+
+
 class JobCreateRequest(BaseModel):
     root_ids: list[str] = Field(min_length=1)
     profile: Literal["inventory", "exact", "name_only"] = "exact"

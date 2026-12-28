@@ -17,7 +17,15 @@ from app.path_safety import (
     validate_relative_browse_path,
     validate_root_is_usable,
 )
-from app.schemas import DirectoryEntryOut, DiscoveredRootOut, RootCreate, RootOut, RootUpdate
+from app.schemas import (
+    BrowseEntryOut,
+    BrowseResultOut,
+    DirectoryEntryOut,
+    DiscoveredRootOut,
+    RootCreate,
+    RootOut,
+    RootUpdate,
+)
 from app.security import get_current_user, require_admin
 from app.serializers import root_to_out
 
@@ -56,6 +64,53 @@ def discover_roots(db: Session = Depends(get_db), _admin: User = Depends(require
     return discovered
 
 
+@router.get("/browse", response_model=BrowseResultOut)
+def browse_scan_base(
+    relative_path: str = Query(default=""),
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> BrowseResultOut:
+    """Sicherer Verzeichnis-Browser ab scan_base, um beim Anlegen einer Root
+    den Pfad durch Klicken statt blindem Eintippen auszuwählen.
+
+    Rein lesend, keine neue Sicherheitslogik: nutzt dieselbe geprüfte
+    Pfad-Sandbox wie der bereits bestehende, root-interne Browser
+    (`/{root_id}/directories`) — hier aber ab scan_base selbst, auch bevor
+    überhaupt eine Root existiert. Zeigt pro Unterordner zusätzlich an, ob er
+    bereits (als Ganzes) eine konfigurierte Root ist, damit nicht wieder eine
+    Root versehentlich doppelt oder auf dem falschen Pfad entsteht.
+    """
+    scan_base = get_settings().scan_base
+    try:
+        target = validate_relative_browse_path(scan_base, relative_path)
+        raw_entries = iter_dir_safe(target)
+    except PathSafetyError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=f"Verzeichnis nicht lesbar: {exc}") from exc
+
+    roots_by_path = {r.container_path: r.label for r in db.query(Root).all()}
+    target_str = str(target)
+    entries = [
+        BrowseEntryOut(
+            name=e.name,
+            container_path=str(target / e.name),
+            already_root=str(target / e.name) in roots_by_path,
+            already_root_label=roots_by_path.get(str(target / e.name)),
+        )
+        for e in sorted(raw_entries, key=lambda e: e.name.lower())
+        if e.is_dir and not e.is_symlink
+    ]
+    return BrowseResultOut(
+        relative_path=relative_path,
+        container_path=target_str,
+        is_scan_base=(target == scan_base),
+        already_root=target_str in roots_by_path,
+        already_root_label=roots_by_path.get(target_str),
+        entries=entries,
+    )
+
+
 def _check_overlap(db: Session, resolved_path: str, exclude_root_id: str | None = None) -> None:
     # Path.is_relative_to() statt manueller String-Prefix-Vergleiche: korrekt
     # unabhängig vom Pfadtrennzeichen des Betriebssystems (Docker/Linux "/"
@@ -86,12 +141,30 @@ def create_root(
     payload: RootCreate, db: Session = Depends(get_db), _admin: User = Depends(require_admin)
 ) -> RootOut:
     try:
-        resolve_root_path(payload.container_path)
+        pre_resolved = resolve_root_path(payload.container_path)
     except PathSafetyError as exc:
         # Harte Sicherheitsgrenze (außerhalb scan_base, Traversal, kein Verzeichnis):
         # kein DB-Eintrag, kein Soft-Fallback. Der RO-Mount-Status ist davon getrennt
         # und wird unten weich (ok/unconfirmed_ro/error) behandelt.
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    if pre_resolved == get_settings().scan_base:
+        # Der gesamte Scan-Basisordner selbst (nicht einer seiner Unterordner)
+        # wurde schon einmal versehentlich als Root angelegt (z. B. per
+        # falsch belassenem Default-Wert "/scan/" im manuellen Eingabefeld)
+        # und blockierte danach dauerhaft jede korrekt abgegrenzte Root über
+        # die Überschneidungsprüfung (siehe PROJEKTSTATUS.md). Das ist nie
+        # beabsichtigt — jede Scan-Wurzel-Umgebungsvariable mountet laut
+        # docs/03 bereits einen eigenen Unterordner (/scan/wurzel1, ...).
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Dies ist der gesamte Scan-Basisordner, kein Unterordner — das ist "
+                "so gut wie nie beabsichtigt (jede Freigabe hängt laut Docker-Vorlage "
+                "unter einem eigenen Unterordner, z. B. /scan/wurzel1). Bitte über den "
+                "Verzeichnis-Browser einen konkreten Unterordner auswählen."
+            ),
+        )
 
     resolved, val_status, val_message = validate_root_is_usable(payload.container_path)
     _check_overlap(db, str(resolved))

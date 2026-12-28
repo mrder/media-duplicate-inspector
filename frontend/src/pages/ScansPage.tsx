@@ -1,7 +1,7 @@
 import { Fragment, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../api/client";
-import type { DiscoveredRoot, Job, RootInfo, ScanErrorEntry } from "../api/types";
+import type { BrowseResult, DiscoveredRoot, Job, RootInfo, ScanErrorEntry } from "../api/types";
 import { ErrorBanner, LoadingState, StatusBadge } from "../components/Feedback";
 import { useAuth } from "../context/AuthContext";
 import { formatBytes, formatDateTime } from "../utils/format";
@@ -79,12 +79,105 @@ function DiscoveredRootsCard({ onCreated }: { onCreated: () => void }) {
   );
 }
 
+function DirectoryBrowser({
+  onPick,
+  onClose,
+}: {
+  onPick: (containerPath: string, name: string) => void;
+  onClose: () => void;
+}) {
+  const [relativePath, setRelativePath] = useState("");
+  const query = useQuery({
+    queryKey: ["roots-browse", relativePath],
+    queryFn: () => api.get<BrowseResult>("/roots/browse", { relative_path: relativePath }),
+  });
+
+  function enter(name: string) {
+    setRelativePath((cur) => (cur ? `${cur}/${name}` : name));
+  }
+  function up() {
+    setRelativePath((cur) => {
+      const parts = cur.split("/").filter(Boolean);
+      parts.pop();
+      return parts.join("/");
+    });
+  }
+
+  const data = query.data;
+  const currentName = relativePath.split("/").filter(Boolean).pop() ?? "";
+
+  return (
+    <div className="card" style={{ marginTop: 10 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+        <p className="section-title" style={{ margin: 0 }}>
+          Verzeichnis auswählen
+        </p>
+        <button className="btn btn-secondary btn-small" onClick={onClose}>
+          Schließen
+        </button>
+      </div>
+      {query.error && <ErrorBanner error={query.error} />}
+      {query.isLoading && <LoadingState />}
+      {data && (
+        <>
+          <p className="path" style={{ marginBottom: 8 }} title={data.container_path}>
+            {data.container_path}
+            {data.already_root && (
+              <span className="badge warn" style={{ marginLeft: 8 }}>
+                bereits Root "{data.already_root_label}"
+              </span>
+            )}
+          </p>
+          <div className="chip-group" style={{ marginBottom: 10 }}>
+            <button className="btn btn-secondary btn-small" disabled={data.is_scan_base} onClick={up}>
+              ↑ Eine Ebene hoch
+            </button>
+            <button
+              className="btn btn-small"
+              disabled={data.is_scan_base || data.already_root}
+              title={
+                data.is_scan_base
+                  ? "Der gesamte Scan-Basisordner kann nicht als Root gewählt werden — einen Unterordner wählen."
+                  : data.already_root
+                    ? "Dieser Ordner ist bereits eine Root."
+                    : undefined
+              }
+              onClick={() => onPick(data.container_path, currentName)}
+            >
+              Diesen Ordner auswählen
+            </button>
+          </div>
+          {data.entries.length === 0 ? (
+            <p className="muted">Keine weiteren Unterordner.</p>
+          ) : (
+            <ul style={{ margin: 0, paddingLeft: 0, listStyle: "none" }}>
+              {data.entries.map((e) => (
+                <li key={e.name} style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 0" }}>
+                  <button className="btn btn-secondary btn-small" onClick={() => enter(e.name)}>
+                    📁 {e.name}
+                  </button>
+                  {e.already_root && (
+                    <span className="badge" style={{ fontSize: 12 }}>
+                      bereits Root "{e.already_root_label}"
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 function NewRootForm({ onCreated }: { onCreated: () => void }) {
   const [label, setLabel] = useState("");
   const [containerPath, setContainerPath] = useState("/scan/");
   const [enabled, setEnabled] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [browserOpen, setBrowserOpen] = useState(false);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -102,6 +195,12 @@ function NewRootForm({ onCreated }: { onCreated: () => void }) {
     }
   }
 
+  function pickFromBrowser(path: string, name: string) {
+    setContainerPath(path);
+    if (!label) setLabel(name);
+    setBrowserOpen(false);
+  }
+
   return (
     <form onSubmit={onSubmit}>
       {error && <div className="error-banner">{error}</div>}
@@ -111,15 +210,21 @@ function NewRootForm({ onCreated }: { onCreated: () => void }) {
       </div>
       <div className="field">
         <label htmlFor="root-path">Container-Pfad (unterhalb von /scan, read-only gemountet)</label>
-        <input
-          id="root-path"
-          value={containerPath}
-          onChange={(e) => setContainerPath(e.target.value)}
-          required
-          style={{ width: "100%" }}
-        />
+        <div style={{ display: "flex", gap: 8 }}>
+          <input
+            id="root-path"
+            value={containerPath}
+            onChange={(e) => setContainerPath(e.target.value)}
+            required
+            style={{ flex: 1 }}
+          />
+          <button type="button" className="btn btn-secondary" onClick={() => setBrowserOpen((v) => !v)}>
+            {browserOpen ? "Browser schließen" : "Durchsuchen…"}
+          </button>
+        </div>
       </div>
-      <div className="field" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+      {browserOpen && <DirectoryBrowser onPick={pickFromBrowser} onClose={() => setBrowserOpen(false)} />}
+      <div className="field" style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 12 }}>
         <input id="root-enabled" type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
         <label htmlFor="root-enabled" style={{ margin: 0 }}>
           Nach Validierung aktivieren

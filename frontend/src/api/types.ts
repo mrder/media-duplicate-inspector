@@ -32,6 +32,22 @@ export interface DiscoveredRoot {
   validation_message: string;
 }
 
+export interface BrowseEntry {
+  name: string;
+  container_path: string;
+  already_root: boolean;
+  already_root_label: string | null;
+}
+
+export interface BrowseResult {
+  relative_path: string;
+  container_path: string;
+  is_scan_base: boolean;
+  already_root: boolean;
+  already_root_label: string | null;
+  entries: BrowseEntry[];
+}
+
 export interface JobRootInfo {
   root_id: string;
   label: string;
