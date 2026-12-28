@@ -46,6 +46,9 @@ class ScanLimits:
     heavy_workers: int = 2
     per_root_heavy_workers: int = 1
     max_discover_batch: int = 500
+    ffprobe_timeout_seconds: int = 20
+    ffprobe_max_output_bytes: int = 2 * 1024 * 1024
+    max_image_pixels: int = 64_000_000
     default_exclude_globs: list[str] = field(
         default_factory=lambda: [
             "**/appdata/**",
@@ -142,6 +145,11 @@ def get_settings() -> Settings:
             full_hash_algo=str(scan_cfg.get("full_hash", "sha256")),
             heavy_workers=_env_int("MDI_HEAVY_WORKERS", int(scan_cfg.get("heavy_workers", 2))),
             per_root_heavy_workers=int(scan_cfg.get("per_root_heavy_workers", 1)),
+            ffprobe_timeout_seconds=_env_int(
+                "MDI_FFPROBE_TIMEOUT_SECONDS", int(scan_cfg.get("ffprobe_timeout_seconds", 20))
+            ),
+            ffprobe_max_output_bytes=int(scan_cfg.get("ffprobe_max_output_bytes", 2 * 1024 * 1024)),
+            max_image_pixels=int(scan_cfg.get("max_image_pixels", 64_000_000)),
             default_exclude_globs=list(
                 scan_cfg.get(
                     "exclude_globs",

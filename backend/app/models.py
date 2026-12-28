@@ -105,6 +105,52 @@ class File(Base):
     root: Mapped[Root] = relationship()
 
 
+class Media(Base):
+    """Technische Metadaten einer Datei (Phase B, Slice 1). 1:1 zu File."""
+
+    __tablename__ = "media"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    file_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("files.id", ondelete="CASCADE"), unique=True, nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # video|image|audio
+
+    # Video
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    width: Mapped[int | None] = mapped_column(Integer)
+    height: Mapped[int | None] = mapped_column(Integer)
+    fps_num: Mapped[int | None] = mapped_column(Integer)
+    fps_den: Mapped[int | None] = mapped_column(Integer)
+    video_codec: Mapped[str | None] = mapped_column(String(32))
+    container: Mapped[str | None] = mapped_column(String(32))
+    bitrate_bps: Mapped[int | None] = mapped_column(Integer)
+    bit_depth: Mapped[int | None] = mapped_column(Integer)
+    audio_codec: Mapped[str | None] = mapped_column(String(32))
+    audio_channels: Mapped[int | None] = mapped_column(Integer)
+    audio_languages_json: Mapped[str] = mapped_column(Text, default="[]")
+    subtitle_languages_json: Mapped[str] = mapped_column(Text, default="[]")
+    hdr_hint: Mapped[str | None] = mapped_column(String(32))
+
+    # Bild (width/height oben mitgenutzt)
+    image_format: Mapped[str | None] = mapped_column(String(16))
+    has_alpha: Mapped[bool | None] = mapped_column(Boolean)
+    is_animated: Mapped[bool | None] = mapped_column(Boolean)
+    exif_taken_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    # Audio (duration_ms/audio_codec/audio_channels/bitrate_bps oben mitgenutzt)
+    sample_rate_hz: Mapped[int | None] = mapped_column(Integer)
+    lossless: Mapped[bool | None] = mapped_column(Boolean)
+
+    # Gemeinsam
+    source: Mapped[str] = mapped_column(String(16), nullable=False)  # ffprobe|pillow
+    algorithm_version: Mapped[str] = mapped_column(String(16), nullable=False)
+    input_signature: Mapped[str] = mapped_column(String(128), nullable=False)
+    extracted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    status: Mapped[str] = mapped_column(String(16), default="ok")  # ok|error|unsupported
+    error_message: Mapped[str | None] = mapped_column(Text)
+
+
 class Job(Base):
     __tablename__ = "jobs"
 

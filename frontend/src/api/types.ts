@@ -74,6 +74,34 @@ export interface ScanErrorEntry {
   created_at: string;
 }
 
+export interface MediaInfo {
+  kind: "video" | "image" | "audio" | "unsupported";
+  source: "ffprobe" | "pillow";
+  status: "ok" | "error" | "unsupported";
+  error_message: string | null;
+  duration_ms: number | null;
+  width: number | null;
+  height: number | null;
+  fps_num: number | null;
+  fps_den: number | null;
+  video_codec: string | null;
+  container: string | null;
+  bitrate_bps: number | null;
+  bit_depth: number | null;
+  audio_codec: string | null;
+  audio_channels: number | null;
+  audio_languages: string[];
+  subtitle_languages: string[];
+  hdr_hint: string | null;
+  image_format: string | null;
+  has_alpha: boolean | null;
+  is_animated: boolean | null;
+  exif_taken_at: string | null;
+  sample_rate_hz: number | null;
+  lossless: boolean | null;
+  extracted_at: string;
+}
+
 export interface FileEntry {
   id: string;
   root_id: string;
@@ -90,6 +118,7 @@ export interface FileEntry {
   first_seen_at: string;
   last_seen_at: string;
   last_indexed_at: string | null;
+  media: MediaInfo | null;
 }
 
 export interface PageMeta {

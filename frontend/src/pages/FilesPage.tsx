@@ -1,13 +1,30 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
-import type { FileEntry, FilesPage as FilesPageData, RootInfo } from "../api/types";
+import type { FileEntry, FilesPage as FilesPageData, MediaInfo, RootInfo } from "../api/types";
 import { EmptyState, ErrorBanner, LoadingState, StatusBadge } from "../components/Feedback";
-import { formatBytes, formatDateTime } from "../utils/format";
+import { formatBytes, formatDateTime, formatDuration } from "../utils/format";
 
 const PAGE_SIZE = 50;
 
-type SortField = "name" | "size" | "last_seen";
+type SortField = "name" | "size" | "last_seen" | "duration";
+
+function mediaSummary(media: MediaInfo | null): string {
+  if (!media) return "—";
+  if (media.status === "error") return "Fehler";
+  if (media.status === "unsupported") return "Nicht unterstützt";
+  if (media.kind === "video") {
+    const res = media.width && media.height ? `${media.width}×${media.height}` : "?";
+    return `${res} · ${formatDuration(media.duration_ms)}`;
+  }
+  if (media.kind === "image") {
+    return media.width && media.height ? `${media.width}×${media.height}` : "?";
+  }
+  if (media.kind === "audio") {
+    return formatDuration(media.duration_ms);
+  }
+  return "—";
+}
 
 export default function FilesPage() {
   const [rootId, setRootId] = useState("");
@@ -142,6 +159,9 @@ export default function FilesPage() {
                 <th onClick={() => changeSort("size")} className="num" style={{ cursor: "pointer" }}>
                   Größe {sort === "size" ? (sortDirection === "asc" ? "▲" : "▼") : ""}
                 </th>
+                <th onClick={() => changeSort("duration")} style={{ cursor: "pointer" }}>
+                  Auflösung/Dauer {sort === "duration" ? (sortDirection === "asc" ? "▲" : "▼") : ""}
+                </th>
                 <th>Hash</th>
                 <th>Zustand</th>
                 <th onClick={() => changeSort("last_seen")} style={{ cursor: "pointer" }}>
@@ -158,6 +178,7 @@ export default function FilesPage() {
                   <td>{f.root_label}</td>
                   <td>{f.media_type}</td>
                   <td className="num">{f.is_empty ? "0 B (leer)" : formatBytes(f.size_bytes)}</td>
+                  <td>{mediaSummary(f.media)}</td>
                   <td>
                     {f.full_hash ? (
                       <span className="badge ok">Vollhash</span>
@@ -231,8 +252,112 @@ export default function FilesPage() {
               </tr>
             </tbody>
           </table>
+          <p className="section-title" style={{ marginTop: 16 }}>
+            Technische Metadaten
+          </p>
+          {!selected.media && <p className="faint">Nicht analysiert (Scan-Profil ohne Metadatenstufe oder noch nicht gelaufen).</p>}
+          {selected.media?.status === "error" && (
+            <p className="faint">Fehler bei der Analyse: {selected.media.error_message ?? "unbekannt"}</p>
+          )}
+          {selected.media?.status === "unsupported" && (
+            <p className="faint">Nicht auswertbar: {selected.media.error_message ?? "Format nicht erkannt"}</p>
+          )}
+          {selected.media?.status === "ok" && (
+            <table className="data-table">
+              <tbody>
+                {selected.media.kind === "video" && (
+                  <>
+                    <tr>
+                      <td>Auflösung</td>
+                      <td>{selected.media.width && selected.media.height ? `${selected.media.width}×${selected.media.height}` : "—"}</td>
+                    </tr>
+                    <tr>
+                      <td>Dauer</td>
+                      <td>{formatDuration(selected.media.duration_ms)}</td>
+                    </tr>
+                    <tr>
+                      <td>Bildrate</td>
+                      <td>{selected.media.fps_num && selected.media.fps_den ? (selected.media.fps_num / selected.media.fps_den).toFixed(2) + " fps" : "—"}</td>
+                    </tr>
+                    <tr>
+                      <td>Video-Codec</td>
+                      <td>{selected.media.video_codec ?? "—"} {selected.media.hdr_hint ? `(${selected.media.hdr_hint.toUpperCase()})` : ""}</td>
+                    </tr>
+                    <tr>
+                      <td>Audio-Codec</td>
+                      <td>
+                        {selected.media.audio_codec ?? "—"}
+                        {selected.media.audio_channels ? ` · ${selected.media.audio_channels} Kanäle` : ""}
+                        {selected.media.audio_languages.length > 0 ? ` · ${selected.media.audio_languages.join(", ")}` : ""}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td>Bitrate</td>
+                      <td>{selected.media.bitrate_bps ? `${Math.round(selected.media.bitrate_bps / 1000)} kbit/s` : "—"}</td>
+                    </tr>
+                    <tr>
+                      <td>Container</td>
+                      <td>{selected.media.container ?? "—"}</td>
+                    </tr>
+                  </>
+                )}
+                {selected.media.kind === "image" && (
+                  <>
+                    <tr>
+                      <td>Abmessungen</td>
+                      <td>{selected.media.width && selected.media.height ? `${selected.media.width}×${selected.media.height}` : "—"}</td>
+                    </tr>
+                    <tr>
+                      <td>Format</td>
+                      <td>{selected.media.image_format ?? "—"}</td>
+                    </tr>
+                    <tr>
+                      <td>Transparenz</td>
+                      <td>{selected.media.has_alpha ? "Ja" : "Nein"}</td>
+                    </tr>
+                    <tr>
+                      <td>Animiert</td>
+                      <td>{selected.media.is_animated ? "Ja" : "Nein"}</td>
+                    </tr>
+                    <tr>
+                      <td>Aufnahmedatum (EXIF)</td>
+                      <td>{selected.media.exif_taken_at ? formatDateTime(selected.media.exif_taken_at) : "Nicht vorhanden"}</td>
+                    </tr>
+                  </>
+                )}
+                {selected.media.kind === "audio" && (
+                  <>
+                    <tr>
+                      <td>Dauer</td>
+                      <td>{formatDuration(selected.media.duration_ms)}</td>
+                    </tr>
+                    <tr>
+                      <td>Codec</td>
+                      <td>{selected.media.audio_codec ?? "—"}</td>
+                    </tr>
+                    <tr>
+                      <td>Abtastrate</td>
+                      <td>{selected.media.sample_rate_hz ? `${selected.media.sample_rate_hz} Hz` : "—"}</td>
+                    </tr>
+                    <tr>
+                      <td>Kanäle</td>
+                      <td>{selected.media.audio_channels ?? "—"}</td>
+                    </tr>
+                    <tr>
+                      <td>Bitrate</td>
+                      <td>{selected.media.bitrate_bps ? `${Math.round(selected.media.bitrate_bps / 1000)} kbit/s` : "—"}</td>
+                    </tr>
+                    <tr>
+                      <td>Verlustfrei</td>
+                      <td>{selected.media.lossless === null ? "Unbekannt" : selected.media.lossless ? "Ja" : "Nein"}</td>
+                    </tr>
+                  </>
+                )}
+              </tbody>
+            </table>
+          )}
           <p className="faint" style={{ marginTop: 8 }}>
-            Technische und semantische Metadaten (Auflösung, Codec, Titel/IDs) folgen in Phase B.
+            Namensbasierte Ähnlichkeit, Qualitätsbewertung und erweiterte Vergleichsmatrix folgen in einer späteren Phase-B-Stufe.
           </p>
           <button className="btn btn-secondary btn-small" onClick={() => setSelected(null)}>
             Schließen

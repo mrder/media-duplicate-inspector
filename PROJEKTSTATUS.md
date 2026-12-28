@@ -4,7 +4,7 @@ Stand: 27.12.2026 · initialer Entwicklungsauftrag
 
 ## Phasen
 - [x] A — Grundgerüst, Auth, Root-Scan, exakte Treffer, UI, CSV (implementiert, automatisiert und manuell getestet; Docker-Build + Unraid-Installation erfolgreich auf echtem Host durchgeführt, siehe unten)
-- [ ] B — Fuzzy-Namen, Metadaten, technische Qualitätsmerkmale
+- [ ] B — Fuzzy-Namen, Metadaten, technische Qualitätsmerkmale (Slice 1 "Technische Metadaten" umgesetzt, Slices 2–4 offen, siehe unten)
 - [ ] C — Jellyfin und weitere optionale Metadaten-Connectoren
 - [ ] D — Bild-, Video- und Audio-Fingerprints
 - [ ] E — Produktisierung, Planung, Benchmarks, Unraid-Deployment
@@ -73,6 +73,31 @@ Nutzer bemängelte, Scan-Pfade doppelt angeben zu müssen: einmal als Docker-Mou
 ### Label-Umbenennen ergänzt + Vorlagen-Beispielpfad entschärft (28.12.2026)
 Nutzer hatte in Unraid den einzigen vorgesehenen Beispiel-Pfad ("Scan-Wurzel 1 (Beispiel: Filme)", Target `/scan/filme`) mit seinem kompletten, mehrere Kategorien enthaltenden Media-Ordner belegt — die App zeigte das Verzeichnis dadurch irreführend als "filme" an, obwohl das weder der echte Ordnername noch der Inhalt war, und es gab keine Möglichkeit, das Label nachträglich zu ändern. Zwei Fixes: (1) `RootsTable` in `ScansPage.tsx` bekommt einen "Umbenennen"-Button mit Inline-Eingabefeld (nutzt das bereits vorhandene `PATCH /roots/{id}` mit `label`, keine Backend-Änderung nötig). (2) Die Unraid-Vorlage benennt das Beispielfeld in das neutrale "Scan-Wurzel 1" / Target `/scan/wurzel1` um und erklärt in der Beschreibung, dass Unterordner automatisch mitgescannt werden und das App-Label frei umbenennbar ist, unabhängig vom technischen Pfad. Frontend `tsc --noEmit` + Build sauber, Rename-Flow end-to-end im Browser verifiziert (Label "filme" → "Media" geändert, Pfad unverändert).
 
+## Phase B, Slice 1 — Technische Metadaten (28.12.2026, auf expliziten Nutzerwunsch)
+
+Nutzer hat klargestellt, dass das eigentliche Gesamtziel über Phase A (reine Inventur + exakte Byte-Duplikate) hinausgeht: Bilder/Musik/Videos tracken, Duplikate *und ähnliche* Dateien finden, mit Prozent-Übereinstimmung, Qualitätsangabe, echten Metadaten und Erstellungsdatum ("ich will ja das gesammte tool haben"). Das entspricht Phase B aus docs/06. Phase B ist selbst zu groß für einen Schritt (Fuzzy-Namensabgleich, technische Metadaten, Qualitätsregeln, volle Tabellen-UX/Export) — deshalb in Slices aufgeteilt, mit explizitem Plan (Plan-Mode, vom Nutzer bestätigt).
+
+**Slice 1 (dieser Abschnitt): echte technische Metadaten aus den Dateien selbst extrahieren.**
+- Neue Tabelle `media` (1:1 zu `files`, Migration `c1f32bd4486d`): Auflösung, Dauer, Framerate, Video-/Audio-Codec, Container, Bitrate, Bittiefe, Audio-Kanäle/-Sprachen, Untertitel-Sprachen, HDR-Hinweis (Video); Abmessungen, Format, Transparenz, Animation, EXIF-Aufnahmedatum (Bild); Codec, Abtastrate, Kanäle, Bitrate, verlustfrei/-behaftet (Audio); dazu Herkunft/Status/Fehlertext für Nachvollziehbarkeit.
+- Neues Modul `backend/app/metadata_extractor.py`: `extract_video_audio()` ruft `ffprobe` ausschließlich als Argumentliste auf (keine Shell-Interpolation), mit Timeout und Ausgabegrößenlimit, JSON-Parsing als untrusted Input; `extract_image()` nutzt Pillow mit `ImageOps.exif_transpose` (EXIF-Orientierung), explizitem `Image.MAX_IMAGE_PIXELS` (Decompression-Bomb-Schutz) und sauberer Fehlerbehandlung (`DecompressionBombError`, `UnidentifiedImageError`, `OSError`). Coverbild-Streams in Audiodateien werden korrekt nicht als primäres Video interpretiert. Kein erfundenes Aufnahmedatum — nur wenn EXIF-Tag vorhanden und plausibel parsbar.
+- Neue Scanner-Stufe `_extract_metadata` (`app/scanner.py`), analog zum bestehenden Hash-Stufen-Muster: läuft nach `hash`/`match` im Profil "exact", idempotent (überspringt Dateien mit unverändertem `stat_signature` + Analyseversion), Fehler pro Datei werden geloggt, brechen den Job nie ab.
+- API: `MediaOut`-Schema, `FileOut.media`, `GET /files` um `min_duration_ms`/`max_duration_ms` und einen neuen sortierbaren Feld `duration` erweitert (Listenendpunkt lädt `Media`-Zeilen gebündelt, kein N+1).
+- Frontend: neue Tabellenspalte "Auflösung/Dauer" (sortierbar), Dateidetailpanel zeigt echte technische Metadaten typabhängig (Video/Bild/Audio), unterscheidet klar "Nicht analysiert" / "Fehler: ..." / "Nicht auswertbar" vom bisherigen Platzhaltertext.
+- Docker: `ffmpeg` (liefert `ffprobe`) in der Runtime-Stage ergänzt; `Pillow==11.1.0` in `requirements.txt`.
+
+**Ausdrücklich noch nicht Teil von Slice 1 (AGENTS.md: kein Feature als fertig verkaufen, das nur Teilschritt ist):**
+- Slice 2: Fuzzy-Namensabgleich (Titel/Jahr/Edition/Episode-Parser, RapidFuzz-Score), Prozent-/Ähnlichkeits-Anzeige, "Kandidat"-Gruppen neben exakten Treffern.
+- Slice 3: Qualitätsregeln/Behaltensprofile, erweiterte Vergleichsmatrix mit Qualitätskriterien.
+- Slice 4: Volle Tabellen-UX (Spaltenpresets, gespeicherte Ansichten), HTML/JSON-Export-Erweiterung um Metadatenfelder.
+- Phase C (Jellyfin/Radarr/Sonarr) und Phase D (perzeptuelle Fingerprints) bleiben eigene, spätere Phasen.
+
+**Testnachweise:**
+- `pytest -q` → **54 passed, 4 skipped** (vorher 41; 13 neue Tests: 10 für `metadata_extractor.py` inkl. ffprobe-JSON-Parsing über gemockte Subprozesse — echtes `ffmpeg`/`ffprobe` ist in dieser Entwicklungsumgebung nicht installiert, daher über Mocks abgedeckt statt übersprungen —, 3 Scanner-Integrationstests inkl. eines mit echtem Pillow-generiertem JPEG samt EXIF-Datum und eines mit absichtlich kaputtem `.mkv`, der den fehlertoleranten Pfad ohne ffprobe-Binary verifiziert).
+- `ruff check app tests` → "All checks passed!".
+- `npx tsc --noEmit` + `npm run build` → 0 Fehler.
+- **Manueller Browser-E2E-Durchlauf** (lokaler Scratch-Server, frischer Frontend-Build, echte Migration `alembic upgrade head`): Setup → Login → Scans-Seite → synthetisches Pillow-JPEG (640×480, EXIF-Datum 15.06.2019) über "Erkannte Verzeichnisse" aktiviert → Scan "exact" gestartet → Job "Abgeschlossen" (0 Fehler) → Dateien-Seite zeigt neue Spalte "640×480" statt leer → Detailpanel zeigt "Abmessungen: 640×480", "Format: JPEG", "Aufnahmedatum (EXIF): 15.06.2019, 10:00" — alles aus echter Extraktion, kein Mock.
+- Docker-Build mit dem neuen `ffmpeg`-Paket **ungetestet** (keine Docker-CLI in dieser Umgebung, wie bei Phase A) — vor dem nächsten Deployment auf dem echten Server die GitHub-Actions-Logs bzw. den ersten Containerstart prüfen (`docker/README.md` entsprechend ergänzt).
+
 ### Entwicklungsprotokoll
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
@@ -81,5 +106,6 @@ Nutzer hatte in Unraid den einzigen vorgesehenen Beispiel-Pfad ("Scan-Wurzel 1 (
 | 28.12.2026 | Phase A vollständig implementiert: Backend, Frontend, Docker/Compose | pytest 39/4 skipped, ruff clean, npm run build + audit clean, manueller Browser-E2E-Durchlauf (Setup/Login/Scan/Treffer/Vergleich/Review/CSV-Export), Docker-Entrypoint-Logik außerhalb von Docker nachvollzogen | Echter `docker build`/`docker compose up` auf Docker-fähigem Host; danach Phase B |
 | 28.12.2026 | Erstes GitHub-Repo (öffentlich, mrder/media-duplicate-inspector) erstellt und gepusht; Docker-Build vom Nutzer auf eigenem Unraid-Server erfolgreich durchgeführt | `Successfully built`/`Successfully tagged` auf echtem Host (Nutzer-Protokoll) | Unraid-WebUI-Einrichtung, Sichtbarkeit Extra-Parameter-Feld |
 | 28.12.2026 | GitHub Action (ghcr.io-Veröffentlichung) + Unraid-Vorlagen-XML ergänzt, auf expliziten Nutzerwunsch nach "Ein-Klick"-Installation | XML wohlgeformt geprüft (minidom); Actions-Lauf wird nach Push geprüft | GHCR-Package-Sichtbarkeit manuell auf Public stellen; echter Vorlagen-Import auf Unraid; Phase B |
+| 28.12.2026 | Phase B, Slice 1: technische Metadatenextraktion (ffprobe/Pillow), neue `media`-Tabelle, API+UI-Anzeige, Docker-ffmpeg | pytest 54/4 skipped, ruff clean, tsc+build clean, Browser-E2E mit echtem Pillow-JPEG (Auflösung+Format+EXIF-Datum korrekt angezeigt) | Docker-Build mit ffmpeg ungetestet; Slices 2–4 (Fuzzy-Ähnlichkeit, Qualitätsregeln, volle Tabellen-UX) |
 
 Bei jeder Phase aktualisieren: konkrete Dateien, Entscheidungen, Testkommandos und Ergebnisse, bekannte Fehler, nächste Schritte.

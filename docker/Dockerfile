@@ -36,6 +36,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     MDI_FRONTEND_DIST=/app/frontend_dist \
     MDI_COOKIE_SECURE=1
 
+# ffmpeg (liefert ffprobe) für die technische Metadatenextraktion (Phase B,
+# Slice 1); --no-install-recommends hält das Image schlank.
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 COPY backend/requirements.txt ./requirements.txt

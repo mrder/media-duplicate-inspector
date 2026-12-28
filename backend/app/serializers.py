@@ -5,8 +5,10 @@ import json
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.models import File, Root
-from app.schemas import FileOut, JobOut, JobRootOut, MatchOut, RootOut
+from app.models import File, Media, Root
+from app.schemas import FileOut, JobOut, JobRootOut, MatchOut, MediaOut, RootOut
+
+_UNSET = object()
 
 
 def root_to_out(root: Root) -> RootOut:
@@ -43,11 +45,45 @@ def _has_hardlink_sibling(db: Session, f: File) -> bool:
     return bool(count)
 
 
-def file_to_out(db: Session, f: File, root_label: str | None = None) -> FileOut:
+def _media_to_out(media: Media) -> MediaOut:
+    return MediaOut(
+        kind=media.kind,
+        source=media.source,
+        status=media.status,
+        error_message=media.error_message,
+        duration_ms=media.duration_ms,
+        width=media.width,
+        height=media.height,
+        fps_num=media.fps_num,
+        fps_den=media.fps_den,
+        video_codec=media.video_codec,
+        container=media.container,
+        bitrate_bps=media.bitrate_bps,
+        bit_depth=media.bit_depth,
+        audio_codec=media.audio_codec,
+        audio_channels=media.audio_channels,
+        audio_languages=json.loads(media.audio_languages_json or "[]"),
+        subtitle_languages=json.loads(media.subtitle_languages_json or "[]"),
+        hdr_hint=media.hdr_hint,
+        image_format=media.image_format,
+        has_alpha=media.has_alpha,
+        is_animated=media.is_animated,
+        exif_taken_at=media.exif_taken_at,
+        sample_rate_hz=media.sample_rate_hz,
+        lossless=media.lossless,
+        extracted_at=media.extracted_at,
+    )
+
+
+def file_to_out(
+    db: Session, f: File, root_label: str | None = None, media: Media | None | object = _UNSET
+) -> FileOut:
     label = root_label
     if label is None:
         root = db.get(Root, f.root_id)
         label = root.label if root else "?"
+    if media is _UNSET:
+        media = db.query(Media).filter(Media.file_id == f.id).first()
     return FileOut(
         id=f.id,
         root_id=f.root_id,
@@ -64,6 +100,7 @@ def file_to_out(db: Session, f: File, root_label: str | None = None) -> FileOut:
         first_seen_at=f.first_seen_at,
         last_seen_at=f.last_seen_at,
         last_indexed_at=f.last_indexed_at,
+        media=_media_to_out(media) if media is not None else None,
     )
 
 

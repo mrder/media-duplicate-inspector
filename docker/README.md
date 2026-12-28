@@ -67,3 +67,10 @@ Abhängigkeitsversionen geprüft, aber ein echter Build/Start auf einem
 Docker-fähigen Host (z. B. dem Unraid-Server oder einer lokalen Docker-
 Installation) steht noch aus und sollte vor einem Release nachgeholt
 werden. Siehe PROJEKTSTATUS.md.
+
+Seit Phase B, Slice 1 installiert die Runtime-Stage zusätzlich
+`ffmpeg` (liefert `ffprobe`, für die technische Metadatenextraktion aus
+Video-/Audiodateien) über `apt-get`. Das vergrößert das Image spürbar
+und wurde — wie der restliche Build — nicht auf einem echten Docker-
+Host getestet. Beim nächsten Update auf dem Server unbedingt die
+GitHub-Actions-Build-Logs bzw. den ersten Containerstart prüfen.

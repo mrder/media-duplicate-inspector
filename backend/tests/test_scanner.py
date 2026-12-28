@@ -345,3 +345,97 @@ def test_rerun_is_idempotent(app_env):
         assert db.query(File).count() == 2
         assert db.query(Group).filter(Group.type == "exact_duplicate").count() == 1
         assert db.query(MatchRecord).filter(MatchRecord.category == "exact_duplicate").count() == 1
+
+
+def test_metadata_stage_extracts_image_dimensions(app_env):
+    from PIL import Image
+
+    from app.db import get_sessionmaker
+    from app.models import File, Media
+    from app.scanner import run_job_sync
+
+    scan_base = app_env["scan_base"]
+    root_dir = scan_base / "bilder"
+    root_dir.mkdir()
+    Image.new("RGB", (120, 80), color=(1, 2, 3)).save(root_dir / "foto.jpg", "JPEG")
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = _make_root_row(db, "Bilder", root_dir)
+        job = _make_job(db, [root.id])
+        job_id = job.id
+
+    run_job_sync(job_id)
+
+    with session_local() as db:
+        f = db.query(File).filter(File.relative_path == "foto.jpg").first()
+        assert f is not None
+        media = db.query(Media).filter(Media.file_id == f.id).first()
+        assert media is not None
+        assert media.status == "ok"
+        assert media.kind == "image"
+        assert media.width == 120
+        assert media.height == 80
+        assert media.image_format == "JPEG"
+
+
+def test_metadata_stage_is_idempotent_and_skips_unchanged_files(app_env):
+    from PIL import Image
+
+    from app.db import get_sessionmaker
+    from app.models import File, Media
+    from app.scanner import run_job_sync
+
+    scan_base = app_env["scan_base"]
+    root_dir = scan_base / "bilder2"
+    root_dir.mkdir()
+    Image.new("RGB", (10, 10)).save(root_dir / "a.jpg", "JPEG")
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = _make_root_row(db, "Bilder2", root_dir)
+        root_id = root.id
+        job1 = _make_job(db, [root_id])
+        job1_id = job1.id
+    run_job_sync(job1_id)
+
+    with session_local() as db:
+        first_extracted_at = db.query(Media).join(File).filter(File.root_id == root_id).first().extracted_at
+
+    with session_local() as db:
+        job2 = _make_job(db, [root_id])
+        job2_id = job2.id
+    run_job_sync(job2_id)
+
+    with session_local() as db:
+        assert db.query(Media).join(File).filter(File.root_id == root_id).count() == 1
+        second_extracted_at = db.query(Media).join(File).filter(File.root_id == root_id).first().extracted_at
+        assert second_extracted_at == first_extracted_at  # nicht erneut analysiert, da stat_signature gleich
+
+
+def test_metadata_stage_video_audio_fails_gracefully_without_ffprobe_or_logs_error(app_env):
+    """Fake .mkv-Inhalt (kein echtes Video): Metadaten-Stufe darf den Job nie abbrechen."""
+    from app.db import get_sessionmaker
+    from app.models import File, Media
+    from app.scanner import run_job_sync
+
+    scan_base = app_env["scan_base"]
+    root_dir = scan_base / "videos"
+    root_dir.mkdir()
+    (root_dir / "clip.mkv").write_bytes(b"not a real video file")
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = _make_root_row(db, "Videos", root_dir)
+        job = _make_job(db, [root.id])
+        job_id = job.id
+
+    run_job_sync(job_id)
+
+    with session_local() as db:
+        f = db.query(File).filter(File.relative_path == "clip.mkv").first()
+        assert f is not None
+        media = db.query(Media).filter(Media.file_id == f.id).first()
+        assert media is not None
+        assert media.status == "error"
+        assert media.error_message

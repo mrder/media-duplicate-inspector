@@ -7,7 +7,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.models import File, Root, User
+from app.models import File, Media, Root, User
 from app.schemas import FileOut, FilesPage, PageMeta
 from app.security import get_current_user
 from app.serializers import file_to_out
@@ -18,6 +18,7 @@ SORT_FIELDS = {
     "name": File.relative_path,
     "size": File.size_bytes,
     "last_seen": File.last_seen_at,
+    "duration": Media.duration_ms,
 }
 
 
@@ -31,14 +32,16 @@ def list_files(
     max_size_bytes: int | None = Query(default=None, ge=0),
     has_full_hash: bool | None = None,
     is_empty: bool | None = None,
-    sort: Literal["name", "size", "last_seen"] = "name",
+    min_duration_ms: int | None = Query(default=None, ge=0),
+    max_duration_ms: int | None = Query(default=None, ge=0),
+    sort: Literal["name", "size", "last_seen", "duration"] = "name",
     sort_direction: Literal["asc", "desc"] = "asc",
     limit: int = Query(default=50, le=500),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
 ) -> FilesPage:
-    q = db.query(File)
+    q = db.query(File).outerjoin(Media, Media.file_id == File.id)
     if root_id:
         q = q.filter(File.root_id == root_id)
     if media_type:
@@ -56,6 +59,10 @@ def list_files(
         q = q.filter(File.full_hash.isnot(None) if has_full_hash else File.full_hash.is_(None))
     if is_empty is not None:
         q = q.filter(File.is_empty.is_(is_empty))
+    if min_duration_ms is not None:
+        q = q.filter(Media.duration_ms >= min_duration_ms)
+    if max_duration_ms is not None:
+        q = q.filter(Media.duration_ms <= max_duration_ms)
 
     total = q.count()
     sort_col = SORT_FIELDS[sort]
@@ -63,7 +70,14 @@ def list_files(
     rows = q.order_by(order, File.id.asc()).offset(offset).limit(limit).all()
 
     root_labels = {r.id: r.label for r in db.query(Root).all()}
-    items = [file_to_out(db, f, root_labels.get(f.root_id, "?")) for f in rows]
+    media_by_file = {
+        m.file_id: m
+        for m in db.query(Media).filter(Media.file_id.in_([f.id for f in rows])).all()
+    }
+    items = [
+        file_to_out(db, f, root_labels.get(f.root_id, "?"), media_by_file.get(f.id))
+        for f in rows
+    ]
     return FilesPage(items=items, page=PageMeta(total=total, limit=limit, offset=offset))
 
 

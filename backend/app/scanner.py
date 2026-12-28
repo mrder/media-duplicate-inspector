@@ -25,7 +25,8 @@ from app.config import get_settings
 from app.db import get_sessionmaker
 from app.hashing import HashError, compute_full_hash, compute_partial_hash, stat_signature
 from app.media_type import classify
-from app.models import File, Group, GroupMember, Job, JobRoot, MatchRecord, Root, ScanError
+from app.metadata_extractor import ALGORITHM_VERSION, MediaResult, extract_image, extract_video_audio
+from app.models import File, Group, GroupMember, Job, JobRoot, MatchRecord, Media, Root, ScanError
 
 logger = logging.getLogger("mdi.scanner")
 
@@ -338,6 +339,113 @@ def _hash_candidates(session_local, job_id: str, checker: CooperativeChecker,
         _save_progress(session_local, job_id, progress, stage="hash")
 
 
+def _apply_media_result(media: Media, result: MediaResult, input_signature: str) -> None:
+    media.kind = result.kind
+    media.source = result.source
+    media.status = result.status
+    media.error_message = result.error_message
+    media.duration_ms = result.duration_ms
+    media.width = result.width
+    media.height = result.height
+    media.fps_num = result.fps_num
+    media.fps_den = result.fps_den
+    media.video_codec = result.video_codec
+    media.container = result.container
+    media.bitrate_bps = result.bitrate_bps
+    media.bit_depth = result.bit_depth
+    media.audio_codec = result.audio_codec
+    media.audio_channels = result.audio_channels
+    media.audio_languages_json = json.dumps(result.audio_languages, ensure_ascii=False)
+    media.subtitle_languages_json = json.dumps(result.subtitle_languages, ensure_ascii=False)
+    media.hdr_hint = result.hdr_hint
+    media.image_format = result.image_format
+    media.has_alpha = result.has_alpha
+    media.is_animated = result.is_animated
+    media.exif_taken_at = _parse_iso(result.exif_taken_at)
+    media.sample_rate_hz = result.sample_rate_hz
+    media.lossless = result.lossless
+    media.algorithm_version = ALGORITHM_VERSION
+    media.input_signature = input_signature
+    media.extracted_at = datetime.now(timezone.utc)
+
+
+def _parse_iso(value: str | None):
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def _extract_metadata(session_local, job_id: str, checker: CooperativeChecker, progress: ProgressState) -> None:
+    """Technische Metadaten per ffprobe/Pillow extrahieren (Phase B, Slice 1).
+
+    Idempotent wie die Hash-Stufen: nur Dateien ohne passende Media-Zeile
+    (gleiche stat_signature + Analyseversion) werden erneut analysiert.
+    Fehler pro Datei werden protokolliert, der Job läuft weiter.
+    """
+    settings = get_settings()
+    scan = settings.scan
+
+    with session_local() as db:
+        candidates = (
+            db.query(File)
+            .outerjoin(Media, Media.file_id == File.id)
+            .filter(
+                File.state == "active",
+                File.media_type.in_(("video", "image", "audio")),
+                (Media.id.is_(None))
+                | (Media.input_signature != File.stat_signature)
+                | (Media.algorithm_version != ALGORITHM_VERSION),
+            )
+            .all()
+        )
+        file_ids = [f.id for f in candidates]
+        root_paths = {r.id: r.container_path for r in db.query(Root).all()}
+
+    for file_id in file_ids:
+        checker.tick()
+        with session_local() as db:
+            f = db.get(File, file_id)
+            if f is None or f.state != "active":
+                continue
+            root_path = root_paths.get(f.root_id)
+            if root_path is None:
+                continue
+            abs_path = Path(root_path) / f.relative_path
+            try:
+                if f.media_type == "image":
+                    result = extract_image(abs_path, scan.max_image_pixels)
+                else:
+                    result = extract_video_audio(
+                        abs_path, scan.ffprobe_timeout_seconds, scan.ffprobe_max_output_bytes
+                    )
+            except Exception as exc:  # noqa: BLE001 - Extraktor darf Job nie abbrechen
+                _log_error(db, job_id, f.root_id, f.relative_path, "metadata", "metadata_error", str(exc))
+                progress.errors += 1
+                db.commit()
+                progress.processed += 1
+                continue
+
+            media = db.query(Media).filter(Media.file_id == f.id).first()
+            if media is None:
+                media = Media(file_id=f.id)
+                db.add(media)
+            _apply_media_result(media, result, f.stat_signature)
+            if result.status == "error":
+                _log_error(
+                    db, job_id, f.root_id, f.relative_path, "metadata",
+                    "metadata_extraction_failed", result.error_message or "unbekannter Fehler",
+                )
+                progress.errors += 1
+            db.commit()
+        progress.processed += 1
+        if progress.processed % CHECK_INTERVAL_FILES == 0:
+            _save_progress(session_local, job_id, progress, stage="metadata")
+    _save_progress(session_local, job_id, progress, stage="metadata")
+
+
 def _build_exact_groups(session_local, job_id: str) -> None:
     with session_local() as db:
 
@@ -484,6 +592,11 @@ def run_job_sync(job_id: str) -> None:
 
             _save_progress(session_local, job_id, progress, stage="match")
             _build_exact_groups(session_local, job_id)
+
+            _save_progress(session_local, job_id, progress, stage="metadata")
+            _extract_metadata(session_local, job_id, checker, progress)
+
+            _save_progress(session_local, job_id, progress, stage="report")
         else:
             _save_progress(session_local, job_id, progress, stage="report")
 

@@ -115,6 +115,34 @@ class ScanErrorOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class MediaOut(BaseModel):
+    kind: str
+    source: str
+    status: str
+    error_message: str | None
+    duration_ms: int | None
+    width: int | None
+    height: int | None
+    fps_num: int | None
+    fps_den: int | None
+    video_codec: str | None
+    container: str | None
+    bitrate_bps: int | None
+    bit_depth: int | None
+    audio_codec: str | None
+    audio_channels: int | None
+    audio_languages: list[str]
+    subtitle_languages: list[str]
+    hdr_hint: str | None
+    image_format: str | None
+    has_alpha: bool | None
+    is_animated: bool | None
+    exif_taken_at: datetime | None
+    sample_rate_hz: int | None
+    lossless: bool | None
+    extracted_at: datetime
+
+
 class FileOut(BaseModel):
     id: str
     root_id: str
@@ -131,6 +159,7 @@ class FileOut(BaseModel):
     first_seen_at: datetime
     last_seen_at: datetime
     last_indexed_at: datetime | None
+    media: MediaOut | None = None
 
 
 class PageMeta(BaseModel):
