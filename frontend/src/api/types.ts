@@ -25,6 +25,13 @@ export interface DirectoryEntry {
   is_symlink: boolean;
 }
 
+export interface DiscoveredRoot {
+  name: string;
+  container_path: string;
+  validation_status: "ok" | "unconfirmed_ro" | "error" | "unvalidated";
+  validation_message: string;
+}
+
 export interface JobRootInfo {
   root_id: string;
   label: string;

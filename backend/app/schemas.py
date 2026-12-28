@@ -62,6 +62,13 @@ class DirectoryEntryOut(BaseModel):
     is_symlink: bool
 
 
+class DiscoveredRootOut(BaseModel):
+    name: str
+    container_path: str
+    validation_status: str
+    validation_message: str
+
+
 class JobCreateRequest(BaseModel):
     root_ids: list[str] = Field(min_length=1)
     profile: Literal["inventory", "exact"] = "exact"

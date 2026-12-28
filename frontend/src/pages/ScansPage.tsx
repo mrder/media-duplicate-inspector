@@ -1,10 +1,83 @@
 import { Fragment, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../api/client";
-import type { Job, RootInfo, ScanErrorEntry } from "../api/types";
+import type { DiscoveredRoot, Job, RootInfo, ScanErrorEntry } from "../api/types";
 import { ErrorBanner, LoadingState, StatusBadge } from "../components/Feedback";
 import { useAuth } from "../context/AuthContext";
 import { formatBytes, formatDateTime } from "../utils/format";
+
+function DiscoveredRootsCard({ onCreated }: { onCreated: () => void }) {
+  const query = useQuery({
+    queryKey: ["roots-discover"],
+    queryFn: () => api.get<DiscoveredRoot[]>("/roots/discover"),
+  });
+  const [busyPath, setBusyPath] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function activate(d: DiscoveredRoot) {
+    setError(null);
+    setBusyPath(d.container_path);
+    try {
+      await api.post("/roots", { label: d.name, container_path: d.container_path, enabled: true });
+      onCreated();
+    } catch (err) {
+      setError(err instanceof ApiError ? String(err.detail) : "Root konnte nicht angelegt werden.");
+    } finally {
+      setBusyPath(null);
+    }
+  }
+
+  if (query.isLoading) return <LoadingState />;
+  const discovered = query.data ?? [];
+  if (discovered.length === 0) {
+    return <p className="muted">Keine neuen Verzeichnisse unterhalb von /scan gefunden. Pfade werden über die Docker-Mounts (ENV/Volumes) bereitgestellt.</p>;
+  }
+
+  return (
+    <div>
+      <p className="faint" style={{ marginTop: 0 }}>
+        Unterhalb von /scan gemountete Verzeichnisse, die noch keine Root sind. Mit "Aktivieren" sofort als
+        Scan-Wurzel freigeben — Pfad muss nicht nochmal eingetippt werden.
+      </p>
+      {error && <div className="error-banner">{error}</div>}
+      <div className="table-scroll">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>Verzeichnis</th>
+              <th>Pfad</th>
+              <th>Status</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {discovered.map((d) => (
+              <tr key={d.container_path}>
+                <td>{d.name}</td>
+                <td className="path" title={d.container_path}>
+                  {d.container_path}
+                </td>
+                <td>
+                  <StatusBadge status={d.validation_status} />
+                  {d.validation_message && <div className="faint" style={{ marginTop: 2 }}>{d.validation_message}</div>}
+                </td>
+                <td>
+                  <button
+                    className="btn btn-small"
+                    disabled={busyPath === d.container_path || d.validation_status === "error"}
+                    onClick={() => void activate(d)}
+                  >
+                    {busyPath === d.container_path ? "Wird aktiviert…" : "Aktivieren"}
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
 
 function NewRootForm({ onCreated }: { onCreated: () => void }) {
   const [label, setLabel] = useState("");
@@ -321,6 +394,7 @@ export default function ScansPage() {
 
   function invalidateAll() {
     void queryClient.invalidateQueries({ queryKey: ["roots"] });
+    void queryClient.invalidateQueries({ queryKey: ["roots-discover"] });
     void queryClient.invalidateQueries({ queryKey: ["jobs"] });
     void queryClient.invalidateQueries({ queryKey: ["dashboard"] });
   }
@@ -343,7 +417,14 @@ export default function ScansPage() {
 
       {canManage && (
         <div className="card">
-          <p className="section-title">Neue Root anlegen</p>
+          <p className="section-title">Erkannte Verzeichnisse</p>
+          <DiscoveredRootsCard onCreated={invalidateAll} />
+        </div>
+      )}
+
+      {canManage && (
+        <div className="card">
+          <p className="section-title">Manuell eintragen (optional, z. B. Unterordner)</p>
           <NewRootForm onCreated={invalidateAll} />
         </div>
       )}

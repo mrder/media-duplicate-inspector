@@ -50,6 +50,47 @@ def test_viewer_cannot_create_root(client, app_env):
     assert resp.status_code == 403
 
 
+def test_discover_lists_unconfigured_subdirs_and_excludes_configured(client, app_env):
+    setup_admin(client)
+    headers = _csrf_headers(client)
+    scan_base = app_env["scan_base"]
+    (scan_base / "filme").mkdir()
+    (scan_base / "serien").mkdir()
+
+    resp = client.get("/api/v1/roots/discover")
+    assert resp.status_code == 200, resp.text
+    names = {d["name"] for d in resp.json()}
+    assert {"filme", "serien"} <= names
+
+    create_resp = client.post(
+        "/api/v1/roots",
+        json={"label": "Filme", "container_path": str(scan_base / "filme")},
+        headers=headers,
+    )
+    assert create_resp.status_code == 201, create_resp.text
+
+    resp = client.get("/api/v1/roots/discover")
+    names = {d["name"] for d in resp.json()}
+    assert "filme" not in names
+    assert "serien" in names
+
+
+def test_viewer_cannot_discover_roots(client, app_env):
+    setup_admin(client)
+    headers = _csrf_headers(client)
+    resp = client.post(
+        "/api/v1/users",
+        json={"username": "viewer2", "password": "correct horse battery staple", "role": "viewer"},
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+
+    client.cookies.clear()
+    login(client, "viewer2", "correct horse battery staple")
+    resp = client.get("/api/v1/roots/discover")
+    assert resp.status_code == 403
+
+
 def test_full_scan_job_via_api_detects_exact_duplicates(client, app_env):
     setup_admin(client)
     headers = _csrf_headers(client)

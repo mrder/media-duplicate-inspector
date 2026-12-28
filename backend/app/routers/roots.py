@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.db import get_db
 from app.models import AuditLogEntry, Root, User
 from app.path_safety import (
@@ -15,11 +16,43 @@ from app.path_safety import (
     validate_relative_browse_path,
     validate_root_is_usable,
 )
-from app.schemas import DirectoryEntryOut, RootCreate, RootOut, RootUpdate
+from app.schemas import DirectoryEntryOut, DiscoveredRootOut, RootCreate, RootOut, RootUpdate
 from app.security import get_current_user, require_admin
 from app.serializers import root_to_out
 
 router = APIRouter(prefix="/api/v1/roots", tags=["roots"])
+
+
+@router.get("/discover", response_model=list[DiscoveredRootOut])
+def discover_roots(db: Session = Depends(get_db), _admin: User = Depends(require_admin)) -> list[DiscoveredRootOut]:
+    """Listet Verzeichnisse direkt unterhalb von scan_base, die noch keine Root sind.
+
+    Rein lesend: schlägt nur vor, legt nichts an. Das Anlegen bleibt ein
+    expliziter Admin-Klick (siehe AGENTS.md: "explizite Allowlist").
+    """
+    scan_base = get_settings().scan_base
+    configured_paths = {r.container_path for r in db.query(Root).all()}
+    discovered: list[DiscoveredRootOut] = []
+    try:
+        entries = iter_dir_safe(scan_base)
+    except OSError:
+        return []
+    for entry in sorted(entries, key=lambda e: e.name.lower()):
+        if not entry.is_dir or entry.is_symlink:
+            continue
+        candidate_path = scan_base / entry.name
+        if str(candidate_path) in configured_paths:
+            continue
+        _resolved, val_status, val_message = validate_root_is_usable(str(candidate_path))
+        discovered.append(
+            DiscoveredRootOut(
+                name=entry.name,
+                container_path=str(candidate_path),
+                validation_status=val_status,
+                validation_message=val_message,
+            )
+        )
+    return discovered
 
 
 def _check_overlap(db: Session, resolved_path: str, exclude_root_id: str | None = None) -> None:
