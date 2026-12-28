@@ -136,6 +136,27 @@ function RootsTable({ roots, canManage, onChanged }: { roots: RootInfo[]; canMan
   const [busyId, setBusyId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editLabel, setEditLabel] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  async function removeRoot(root: RootInfo) {
+    if (
+      !window.confirm(
+        `Root "${root.label}" (${root.container_path}) wirklich entfernen?\n\nDas löscht nur den App-eigenen Index (gefundene Dateien, Treffer, Reviews) für diese Wurzel — keine echte Datei auf dem Host wird angefasst. Danach kannst du bei Bedarf neu scannen.`,
+      )
+    ) {
+      return;
+    }
+    setError(null);
+    setBusyId(root.id);
+    try {
+      await api.delete(`/roots/${root.id}`);
+      onChanged();
+    } catch (err) {
+      setError(err instanceof ApiError ? String(err.detail) : "Root konnte nicht entfernt werden.");
+    } finally {
+      setBusyId(null);
+    }
+  }
 
   async function toggleEnabled(root: RootInfo) {
     setBusyId(root.id);
@@ -185,7 +206,9 @@ function RootsTable({ roots, canManage, onChanged }: { roots: RootInfo[]; canMan
   }
 
   return (
-    <div className="table-scroll">
+    <div>
+      {error && <div className="error-banner">{error}</div>}
+      <div className="table-scroll">
       <table className="data-table">
         <thead>
           <tr>
@@ -252,6 +275,9 @@ function RootsTable({ roots, canManage, onChanged }: { roots: RootInfo[]; canMan
                     <button className="btn btn-secondary btn-small" disabled={busyId === r.id} onClick={() => void toggleEnabled(r)}>
                       {r.enabled ? "Deaktivieren" : "Aktivieren"}
                     </button>
+                    <button className="btn btn-danger btn-small" disabled={busyId === r.id} onClick={() => void removeRoot(r)}>
+                      Entfernen
+                    </button>
                   </div>
                 </td>
               )}
@@ -259,6 +285,7 @@ function RootsTable({ roots, canManage, onChanged }: { roots: RootInfo[]; canMan
           ))}
         </tbody>
       </table>
+      </div>
     </div>
   );
 }

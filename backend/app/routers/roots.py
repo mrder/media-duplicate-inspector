@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
@@ -56,15 +57,19 @@ def discover_roots(db: Session = Depends(get_db), _admin: User = Depends(require
 
 
 def _check_overlap(db: Session, resolved_path: str, exclude_root_id: str | None = None) -> None:
+    # Path.is_relative_to() statt manueller String-Prefix-Vergleiche: korrekt
+    # unabhängig vom Pfadtrennzeichen des Betriebssystems (Docker/Linux "/"
+    # in Produktion, ggf. "\" bei lokalen Windows-Tests) und ohne die Falle,
+    # dass "/scan/wurzel1" sonst fälschlich als Präfix von "/scan/wurzel10"
+    # durchgehen könnte.
+    candidate = Path(resolved_path)
     for other in db.query(Root).all():
         if exclude_root_id and other.id == exclude_root_id:
             continue
-        other_path = other.container_path
-        if resolved_path == other_path:
+        other_path = Path(other.container_path)
+        if candidate == other_path:
             raise HTTPException(status.HTTP_409_CONFLICT, detail="Root-Pfad bereits konfiguriert")
-        if resolved_path.startswith(other_path.rstrip("/") + "/") or other_path.startswith(
-            resolved_path.rstrip("/") + "/"
-        ):
+        if candidate.is_relative_to(other_path) or other_path.is_relative_to(candidate):
             raise HTTPException(
                 status.HTTP_409_CONFLICT,
                 detail=f"Root überschneidet sich mit bestehender Root '{other.label}'",
@@ -140,6 +145,27 @@ def update_root(
     db.commit()
     db.refresh(root)
     return root_to_out(root)
+
+
+@router.delete("/{root_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
+def delete_root(
+    root_id: str, db: Session = Depends(get_db), _admin: User = Depends(require_admin)
+) -> None:
+    """Entfernt eine Scan-Wurzel samt ihres Index (Files/Media/Treffer/Belege).
+
+    Betrifft ausschließlich die App-eigene Datenbank (Inventar, was gescannt
+    wurde) — keine Quelldatei auf dem Host wird berührt oder gar gelöscht.
+    Vor allem gedacht, um eine falsch angelegte Root (z. B. Container-Pfad
+    versehentlich auf den gesamten scan_base statt einen Unterordner gesetzt)
+    wieder loszuwerden, damit sie nicht dauerhaft neue, korrekt abgegrenzte
+    Roots über `_check_overlap` blockiert.
+    """
+    root = db.get(Root, root_id)
+    if root is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Root nicht gefunden")
+    db.add(AuditLogEntry(user_id=_admin.id, action="root_deleted", detail_json=json.dumps({"root_id": root.id, "label": root.label, "container_path": root.container_path})))
+    db.delete(root)
+    db.commit()
 
 
 @router.post("/{root_id}/validate", response_model=RootOut)

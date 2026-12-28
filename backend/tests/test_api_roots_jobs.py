@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 
-from conftest import login, setup_admin
+from conftest import login, make_root_dir, setup_admin
 
 
 def _csrf_headers(client) -> dict:
@@ -211,3 +211,86 @@ def test_full_scan_job_via_api_finds_name_candidate(client, app_env):
         headers=headers,
     )
     assert resp.status_code == 200, resp.text
+
+
+def test_root_overlap_blocks_creation_even_when_existing_root_disabled(client, app_env):
+    """Eine überlagernde, aber deaktivierte Root blockiert weiterhin neue Roots
+    darunter (AGENTS.md: nie dieselben Dateien über zwei Roots sehen) —
+    das ist beabsichtigt, keine Falschmeldung."""
+    setup_admin(client)
+    headers = _csrf_headers(client)
+    make_root_dir(app_env["scan_base"], "wurzel1")
+
+    resp = client.post(
+        "/api/v1/roots",
+        json={"label": "Media", "container_path": str(app_env["scan_base"]), "enabled": False},
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+
+    resp = client.post(
+        "/api/v1/roots",
+        json={"label": "wurzel1", "container_path": str(app_env["scan_base"] / "wurzel1")},
+        headers=headers,
+    )
+    assert resp.status_code == 409
+    assert "Media" in resp.json()["detail"]
+
+
+def test_delete_root_frees_path_for_new_overlapping_root(client, app_env):
+    """Die eigentliche Lösung für den obigen Fall: die fehlkonfigurierte Root
+    löschen (nur App-Index, keine Quelldatei betroffen), danach ist der
+    Pfad wieder frei für eine korrekt abgegrenzte Root."""
+    setup_admin(client)
+    headers = _csrf_headers(client)
+    make_root_dir(app_env["scan_base"], "wurzel1")
+
+    resp = client.post(
+        "/api/v1/roots",
+        json={"label": "Media", "container_path": str(app_env["scan_base"]), "enabled": False},
+        headers=headers,
+    )
+    root_id = resp.json()["id"]
+
+    resp = client.delete(f"/api/v1/roots/{root_id}", headers=headers)
+    assert resp.status_code == 204
+
+    resp = client.get("/api/v1/roots")
+    assert resp.json() == []
+
+    resp = client.post(
+        "/api/v1/roots",
+        json={"label": "wurzel1", "container_path": str(app_env["scan_base"] / "wurzel1")},
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+
+
+def test_delete_root_requires_admin(client, app_env):
+    setup_admin(client)
+    headers = _csrf_headers(client)
+    resp = client.post(
+        "/api/v1/roots",
+        json={"label": "Media", "container_path": str(app_env["scan_base"]), "enabled": False},
+        headers=headers,
+    )
+    root_id = resp.json()["id"]
+
+    resp = client.post(
+        "/api/v1/users",
+        json={"username": "viewer2", "password": "correct horse battery staple", "role": "viewer"},
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+
+    client.cookies.clear()
+    login(client, "viewer2", "correct horse battery staple")
+    resp = client.delete(f"/api/v1/roots/{root_id}", headers=_csrf_headers(client))
+    assert resp.status_code == 403
+
+
+def test_delete_nonexistent_root_returns_404(client, app_env):
+    setup_admin(client)
+    headers = _csrf_headers(client)
+    resp = client.delete("/api/v1/roots/does-not-exist", headers=headers)
+    assert resp.status_code == 404
