@@ -47,9 +47,16 @@ Alle Phasen sind geplant. Funktionsumfang stufenweise liefern, jeder Meilenstein
 (`job_retention_days`) + automatische SQLite-Indexwartung (VACUUM) als
 Hintergrundtask; konsolidierte Betriebsanleitung für Backup/Upgrade/
 Rollback (`docs/09_BETRIEB_UPGRADE_BACKUP.md`), inkl. Referenztabelle der
-vollständigen Migrationskette. Noch offen aus dieser Phase: Ausschlussfenster
-für Scan-Startzeiten, Benachrichtigung, Performance-Benchmark 10k/100k,
-Root-Mapping-Assistent, Mehrsprachigkeit, PostgreSQL-Option.
+vollständigen Migrationskette; Root-Mapping-Assistent (Host-Pfad-Hinweis
+in der Scans-UI sicht-/editierbar, Namenskonvention-Vorschlag beim
+Pfad-Picker); Performance-Benchmark 10k/100k synthetische Dateien
+(`backend/scripts/benchmark_scan.py`, wiederverwendbar auch auf echter
+Zielhardware): 53,2 bzw. 40,4 Dateien/s (Profil `exact`), Discover+Hash
+dominieren vollständig, Durchsatz sinkt mit wachsender Bibliothek (Hinweis
+auf Pro-Datei-DB-Commits als begrenzenden Faktor, nicht auf CPU-Arbeit) —
+1 Mio. Dateien bewusst nicht gemessen (laut dieser Roadmap "optional").
+Noch offen aus dieser Phase: Ausschlussfenster für Scan-Startzeiten,
+Mehrsprachigkeit, PostgreSQL-Option.
 
 ## Pflicht-Testmatrix
 | Test | Erwartung |

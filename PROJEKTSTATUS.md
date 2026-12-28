@@ -570,3 +570,76 @@ nach vollem Seiten-Reload weiterhin vorhanden (DB-Persistenz bestätigt).
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
 | 28.12.2026 | Phase E, Teil 4: Root-Mapping-Assistent — `host_display_hint` in der Scans-UI sichtbar/editierbar gemacht, Namenskonvention-Vorschlag beim Pfad-Picker | tsc+Build grün, Backend unverändert (173/4 skipped), Browser-E2E (Vorschlag korrigiert nach Windows-Pfad-Fehlversuch, Bearbeiten + Reload-Persistenz bestätigt) | Alle vier Phase-E-Teilstücke aus "alles hintereinander weg" erledigt bis auf den 10k/100k-Benchmark (100k läuft noch) |
+
+## Phase E, Teil 2: Performance-Benchmark 10k/100k synthetische Dateien (28.12.2026)
+
+docs/06 fordert für Phase E ausdrücklich: "Metriken und Limits
+dokumentieren statt unbelegte Performanceversprechen." Neues,
+wiederverwendbares Werkzeug `backend/scripts/benchmark_scan.py`: erzeugt
+eine synthetische Bibliothek aus kleinen Zufallsdateien (1–8 KB) in einem
+frischen Scratch-Verzeichnis mit eigener Scratch-SQLite-DB (nie die echte
+Konfiguration/Datenbank des Nutzers), misst einen vollständigen
+Job-Durchlauf (Profil `exact`) je Stufe (Zeitstempel über ein
+nicht-invasives Monkeypatch von `_save_progress`, ohne `scanner.py`
+selbst zu verändern), plus Python-Heap-Peak (`tracemalloc`, plattform­
+unabhängig) und — wo verfügbar (Linux/Mac) — OS-Peak-RSS
+(`resource.getrusage`; auf diesem Windows-Entwicklungsrechner nicht
+verfügbar, explizit als `null` ausgewiesen statt erfunden). 1 Mio. Dateien
+bewusst nicht gemessen (laut docs/06 "optional") — bei der unten
+gemessenen Rate hätte das viele Stunden auf diesem Entwicklungsrechner
+gedauert; der Nutzer kann `benchmark_scan.py --file-count 1000000` bei
+Bedarf auf der echten Zielhardware (Unraid-Server) selbst laufen lassen.
+
+**Stolperstein unterwegs:** Der erste Lauf fand 0 Dateien und lief in
+< 1 s durch — `_discover_root` bricht bei einer "fail-closed"
+Read-only-Prüfung (`app/path_safety.py`, kein `/proc/self/mountinfo` auf
+Windows) sofort mit `root_unavailable` ab, ohne überhaupt zu scannen.
+Behoben wie in `tests/conftest.py`: `MDI_ALLOW_UNVERIFIED_RO=1` im
+Benchmark-Skript selbst gesetzt (nur Entwicklung/Test, siehe
+`app/path_safety.py` Docstring) — real gemessen wird danach in beiden
+Läufen `final_state: "completed"`.
+
+**Ergebnisse (dieser Windows-Entwicklungsrechner, Profil `exact`, SQLite):**
+
+| Dateien | Gesamtzeit | Discover | Hash | Match+Metadaten+Namensabgleich+Bericht | Durchsatz | Python-Heap-Peak |
+|---|---|---|---|---|---|---|
+| 10.000 | 187,9 s | 48,5 s | 139,3 s | ~0,1 s | 53,2 Dateien/s | 42,7 MiB |
+| 100.000 | 2.477,7 s (41,3 min) | 566,1 s (9,4 min) | 1.911,1 s (31,9 min) | ~0,5 s | 40,4 Dateien/s | 417,6 MiB |
+
+**Einordnung (die eigentliche Erkenntnis, nicht nur die Zahlen):**
+Discover und Hash dominieren beide Läufe vollständig — Match/Metadaten/
+Namensabgleich/Bericht zusammen liegen durchgängig im Sub-Sekundenbereich,
+weil die hier verwendeten `.bin`-Testdateien keine Video/Bild/Audio-
+Metadaten enthalten und als Zufallsdaten nie Namens-/Exakt-Kandidaten
+bilden. Der Durchsatz sinkt mit wachsender Dateizahl (53,2 → 40,4
+Dateien/s), ist also **nicht konstant** — ein Hinweis darauf, dass die
+Pro-Datei-Kosten mit der Tabellengröße selbst wachsen (`_discover_root`
+und die Hash-Stufe öffnen laut Code je Datei eine eigene
+`with session_local() as db:`-Sitzung/Commit; das ist das bereits
+bestehende, bewährte Muster aus Phase A, hier aber erstmals unter realer
+Last vermessen statt nur angenommen). Das ist eine reale, bisher nur
+vermutete Grenze dieses Entwurfs, keine Behauptung einer bestimmten
+Dateianzahl, die "noch geht" — auf echter Server-Hardware (SSD-Appdata
+statt dieses Entwicklungsrechners) dürften die absoluten Zeiten
+abweichen, die **Tendenz** (sinkender Durchsatz bei wachsender
+Bibliothek) aber grundsätzlich bestehen bleiben, da sie aus der
+Anzahl der DB-Transaktionen folgt, nicht aus der Hardware.
+
+**Bewusst nicht Teil dieser Umsetzung:** keine Optimierung des
+Commit-pro-Datei-Musters (z. B. Batch-Commits) — das wäre eine
+Architekturänderung mit eigenem Akzeptanztest, nicht Teil eines reinen
+Mess-/Dokumentationsauftrags; als möglicher künftiger Optimierungspunkt
+hier festgehalten, falls die echte Bibliotheksgröße des Nutzers das
+tatsächlich nötig macht.
+
+### Entwicklungsprotokoll (Fortsetzung 16)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 28.12.2026 | Phase E, Teil 2: Performance-Benchmark 10k/100k (neues `backend/scripts/benchmark_scan.py`), Ergebnisse dokumentiert: 53,2 bzw. 40,4 Dateien/s, Discover+Hash dominieren, sinkender Durchsatz bei wachsender Bibliothek | Benchmark-Läufe selbst sind der Nachweis (final_state completed, siehe Tabelle); pytest/ruff/tsc/Build unverändert, da reines Zusatzwerkzeug ohne App-Code-Änderung | Batch-Commit-Optimierung als möglicher künftiger Schritt festgehalten, nicht umgesetzt; 1-Mio-Lauf optional, nicht gemessen |
+
+**Damit sind alle vier vom Nutzer priorisierten Phase-E-Teilstücke
+("alles hintereinander weg") abgeschlossen:** Joblog-Grenze +
+Indexwartung, Performance-Benchmark 10k/100k, Backup/Upgrade/Rollback-
+Doku, Root-Mapping-Assistent. Aus docs/06 weiterhin offen für Phase E:
+Ausschlussfenster für Scan-Startzeiten, Mehrsprachigkeit, optionale
+PostgreSQL-Migration.
