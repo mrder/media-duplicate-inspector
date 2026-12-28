@@ -2,6 +2,7 @@ import { NavLink, Outlet } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import Footer from "./Footer";
+import JobNotificationWatcher from "./JobNotificationWatcher";
 
 const NAV_ITEMS = [
   { to: "/", label: "Übersicht", end: true },
@@ -23,6 +24,7 @@ export default function Layout() {
 
   return (
     <div className="app-shell">
+      <JobNotificationWatcher />
       <div className="app-body">
         <aside className="sidebar">
           <div className="brand">

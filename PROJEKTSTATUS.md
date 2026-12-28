@@ -381,3 +381,22 @@ Nutzerwunsch (nach Phase D priorisiert): "Geschätztes Einsparpotenzial als Dash
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
 | 28.12.2026 | Dashboard-Kachel "Geschätztes Einsparpotenzial" (Summe über offene exakte Duplikatgruppen, hardlink-aware, Review-Status-sensitiv); gemeinsamer Helfer `estimate_hardlink_aware_saving()` für `/comparisons` und `/dashboard` | pytest 148/4 skipped (2 neue Tests), ruff clean, tsc+Build grün, Browser-E2E (5.47 KiB → 0 B nach Review) | — |
+
+## Fertig-Benachrichtigung bei Scan-Ende (28.12.2026)
+
+Nutzerwunsch: "Fertig-Benachrichtigung klingt auch an sich passend. Wichtig wäre dann aber auch, dass der Scan weitergeht auch wenn man die Seiten wechselt." Letzteres war bereits vorher der Fall — der Scan läuft serverseitig in einem Hintergrund-Worker, unabhängig von Browser-Tab/Seite (siehe `app/worker.py`/`run_job_sync`); diese Änderung ist rein ein zusätzliches Signal, kein Bugfix am Scan-Ablauf.
+
+**Umsetzung:** Neue Komponente `JobNotificationWatcher` (`frontend/src/components/JobNotificationWatcher.tsx`), in `Layout.tsx` eingehängt (nicht nur auf der Scan-Seite — läuft seitenübergreifend, solange der Tab offen ist). Pollt `/api/v1/jobs` (5 s, teilt sich den React-Query-Cache mit der Scans-Seite), merkt sich beim ersten Laden den Ist-Stand bereits abgeschlossener Jobs (keine rückwirkenden Benachrichtigungen für alte Scans) und zeigt bei jedem neuen Übergang in einen Endzustand (`completed`/`completed_with_errors`/`failed`/`canceled`) eine Browser-`Notification` mit Profil und Verarbeitungszahlen — pro Job höchstens einmal (per `tag`/In-Memory-Set dedupliziert, unabhängig davon, ob Benachrichtigungen zum Zeitpunkt des Übergangs an- oder ausgeschaltet waren).
+
+Opt-in über neue Karte "Benachrichtigungen" in den Einstellungen (für alle Rollen sichtbar, nicht nur Admin — reine Browser-/Geräteeinstellung ohne Serverzustand): Button fordert die Browser-Berechtigung an (`Notification.requestPermission()`), Zustand (aktiv/blockiert/nicht unterstützt) wird live angezeigt, Ein/Aus-Schalter in `localStorage` (`mdi_notify_on_job_finish`).
+
+**Bewusste Abgrenzung:** Die Benachrichtigung erscheint nur, solange der Browser-Tab geöffnet ist — kein Service-Worker-Push, der auch bei geschlossenem Tab benachrichtigt (würde eine eigene Push-Infrastruktur plus HTTPS/Origin-Anforderungen bedeuten, in V1 bewusst nicht enthalten). Das ist im Hinweistext in den Einstellungen so benannt, keine Überversprechung.
+
+**Testnachweise:**
+- Frontend: `npx tsc --noEmit` + `npm run build` fehlerfrei.
+- **Manueller Browser-E2E**: Ohne Berechtigung zeigt die Karte korrekt "Im Browser blockiert" mit deaktiviertem Aktivieren-Button. Da sich eine echte Browser-Berechtigungserteilung in der automatisierten Browser-Pane nicht auslösen lässt, wurde die `Notification`-API gezielt durch eine Spion-Implementierung ersetzt (`Notification.permission = "granted"`, Konstruktor protokolliert Aufrufe) und ein echter Scan gestartet: Die Benachrichtigung "Scan abgeschlossen" mit korrektem Profil/Verarbeitungszahlen-Text feuerte genau einmal nach Jobende, bei weiteren Polls kein zweites Mal.
+
+### Entwicklungsprotokoll (Fortsetzung 9)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 28.12.2026 | Fertig-Benachrichtigung (Browser-Notification bei Scan-Ende), seitenübergreifend über `JobNotificationWatcher` in `Layout.tsx`, Opt-in in den Einstellungen | tsc+Build grün, Browser-E2E (Notification-Spion bestätigt genau eine Benachrichtigung pro Job) | Nur bei geöffnetem Tab (kein Service-Worker-Push), bewusst so dokumentiert |

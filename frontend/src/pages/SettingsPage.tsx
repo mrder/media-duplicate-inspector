@@ -3,7 +3,62 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../api/client";
 import type { AppSettings, User } from "../api/types";
 import { ErrorBanner, LoadingState } from "../components/Feedback";
+import { NOTIFY_STORAGE_KEY } from "../components/JobNotificationWatcher";
 import { useAuth } from "../context/AuthContext";
+
+function NotificationSettings() {
+  const supported = typeof window !== "undefined" && "Notification" in window;
+  const [permission, setPermission] = useState<NotificationPermission>(supported ? Notification.permission : "denied");
+  const [enabled, setEnabled] = useState(() => localStorage.getItem(NOTIFY_STORAGE_KEY) === "1");
+
+  async function enable() {
+    const result = await Notification.requestPermission();
+    setPermission(result);
+    if (result === "granted") {
+      localStorage.setItem(NOTIFY_STORAGE_KEY, "1");
+      setEnabled(true);
+    }
+  }
+
+  function disable() {
+    localStorage.setItem(NOTIFY_STORAGE_KEY, "0");
+    setEnabled(false);
+  }
+
+  const active = supported && enabled && permission === "granted";
+
+  return (
+    <div className="card">
+      <p className="section-title">Benachrichtigungen</p>
+      <p className="faint">
+        Browser-Benachrichtigung, sobald ein Scan abgeschlossen ist (erfolgreich, mit Fehlern, fehlgeschlagen oder
+        abgebrochen). Der Scan läuft dafür serverseitig unabhängig weiter — auch wenn diese Seite nicht geöffnet ist.
+        Die Benachrichtigung selbst erscheint aber nur, solange dieser Browser-Tab noch geöffnet ist.
+      </p>
+      {!supported ? (
+        <p className="muted">Dieser Browser unterstützt keine Benachrichtigungen.</p>
+      ) : active ? (
+        <>
+          <p className="muted">Aktiv.</p>
+          <button className="btn btn-secondary btn-small" onClick={disable}>
+            Deaktivieren
+          </button>
+        </>
+      ) : (
+        <>
+          {permission === "denied" && (
+            <p className="muted">
+              Im Browser blockiert — Berechtigung muss in den Browser-Einstellungen für diese Seite erlaubt werden.
+            </p>
+          )}
+          <button className="btn btn-small" onClick={() => void enable()} disabled={permission === "denied"}>
+            Aktivieren
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
 
 function UserManagement() {
   const queryClient = useQueryClient();
@@ -241,6 +296,8 @@ export default function SettingsPage() {
           oder Verschiebung — alle Bewertungen sind rein informativ im App-Index.
         </p>
       </div>
+
+      <NotificationSettings />
 
       {user?.role === "admin" ? (
         <>
