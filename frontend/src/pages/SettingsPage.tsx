@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../api/client";
-import type { AppSettings, TmdbSettings, User } from "../api/types";
+import type { AppSettings, MaintenanceRunResult, MaintenanceStatus, TmdbSettings, User } from "../api/types";
 import { ErrorBanner, LoadingState } from "../components/Feedback";
 import { NOTIFY_STORAGE_KEY } from "../components/JobNotificationWatcher";
 import { useAuth } from "../context/AuthContext";
@@ -347,6 +347,107 @@ function TmdbSettingsCard() {
   );
 }
 
+function MaintenanceSettingsCard() {
+  const queryClient = useQueryClient();
+  const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: () => api.get<AppSettings>("/settings") });
+  const statusQuery = useQuery({
+    queryKey: ["maintenance-status"],
+    queryFn: () => api.get<MaintenanceStatus>("/maintenance/status"),
+  });
+  const [retentionDays, setRetentionDays] = useState(90);
+  const [error, setError] = useState<string | null>(null);
+  const [savedAt, setSavedAt] = useState<number | null>(null);
+  const [runResult, setRunResult] = useState<MaintenanceRunResult | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (settingsQuery.data) setRetentionDays(settingsQuery.data.job_retention_days);
+  }, [settingsQuery.data]);
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      const updated = await api.patch<AppSettings>("/settings", { values: { job_retention_days: retentionDays } });
+      queryClient.setQueryData(["settings"], updated);
+      setSavedAt(Date.now());
+    } catch (err) {
+      setError(err instanceof ApiError ? String(err.detail) : "Einstellung konnte nicht gespeichert werden.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runNow() {
+    setError(null);
+    setRunResult(null);
+    setBusy(true);
+    try {
+      const result = await api.post<MaintenanceRunResult>("/maintenance/run");
+      setRunResult(result);
+      void queryClient.invalidateQueries({ queryKey: ["maintenance-status"] });
+    } catch (err) {
+      setError(err instanceof ApiError ? String(err.detail) : "Wartungslauf fehlgeschlagen.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="card">
+      <p className="section-title">Wartung — Joblog-Grenze</p>
+      <p className="faint" style={{ marginBottom: 12 }}>
+        Abgeschlossene Jobs (fertig, mit Fehlern, abgebrochen oder fehlgeschlagen) werden nach dieser Frist gelöscht —
+        laufende/wartende Jobs sind davon nie betroffen. Treffer, Reviews und Dateien bleiben unberührt, das betrifft
+        nur das Job-Protokoll selbst. 0 Tage deaktiviert das Aufräumen (Jobs bleiben für immer stehen). Läuft
+        automatisch im Hintergrund; der Button unten stößt es sofort an, z.B. direkt nach einer Änderung hier.
+      </p>
+      {(settingsQuery.error || statusQuery.error) && <ErrorBanner error={settingsQuery.error ?? statusQuery.error} />}
+      {error && <div className="error-banner">{error}</div>}
+      {settingsQuery.isLoading ? (
+        <LoadingState />
+      ) : (
+        <>
+          <form onSubmit={save}>
+            <div className="toolbar">
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label htmlFor="job-retention-days">Aufbewahrungsfrist in Tagen (0–3650)</label>
+                <input
+                  id="job-retention-days"
+                  type="number"
+                  min={0}
+                  max={3650}
+                  value={retentionDays}
+                  onChange={(e) => setRetentionDays(Number(e.target.value))}
+                  required
+                />
+              </div>
+              <button className="btn" type="submit" disabled={busy}>
+                {busy ? "Wird gespeichert…" : "Speichern"}
+              </button>
+              <button className="btn btn-secondary" type="button" onClick={() => void runNow()} disabled={busy}>
+                Jetzt aufräumen
+              </button>
+            </div>
+            {savedAt && !busy && <p className="muted">Gespeichert.</p>}
+          </form>
+          {runResult && (
+            <p className="muted">
+              {runResult.pruned_jobs} Job(s) gelöscht{runResult.vacuumed ? ", Datenbank-Index gewartet (VACUUM)." : "."}
+            </p>
+          )}
+          {statusQuery.data?.last_vacuum_at && (
+            <p className="faint">
+              Letzte Indexwartung (VACUUM): {new Date(statusQuery.data.last_vacuum_at).toLocaleString("de-DE")}
+            </p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 export default function SettingsPage() {
   const { user } = useAuth();
 
@@ -374,6 +475,7 @@ export default function SettingsPage() {
         <>
           <FuzzyThresholdSettings />
           <TmdbSettingsCard />
+          <MaintenanceSettingsCard />
           <UserManagement />
         </>
       ) : (

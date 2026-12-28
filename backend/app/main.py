@@ -14,7 +14,9 @@ from starlette.responses import Response
 from starlette.types import Scope
 
 from app.bootstrap import ensure_bootstrap_token
+from app.config import get_settings
 from app.db import Base, get_engine
+from app.maintenance import maintenance_loop
 from app.routers import (
     auth,
     comparisons,
@@ -24,6 +26,7 @@ from app.routers import (
     groups,
     health,
     jobs,
+    maintenance as maintenance_router,
     matches,
     reviews,
     roots,
@@ -52,13 +55,17 @@ async def lifespan(app: FastAPI):
     _stop_event.clear()
     task = asyncio.create_task(worker_loop(_stop_event))
     scheduler_task = asyncio.create_task(scheduler_loop(_stop_event))
+    maintenance_task = asyncio.create_task(
+        maintenance_loop(_stop_event, get_settings().scan.maintenance_interval_hours)
+    )
     try:
         yield
     finally:
         _stop_event.set()
         task.cancel()
         scheduler_task.cancel()
-        for t in (task, scheduler_task):
+        maintenance_task.cancel()
+        for t in (task, scheduler_task, maintenance_task):
             try:
                 await t
             except (asyncio.CancelledError, Exception):  # noqa: BLE001
@@ -90,6 +97,7 @@ for router in (
     schedules.router,
     files.router,
     groups.router,
+    maintenance_router.router,
     matches.router,
     reviews.router,
     comparisons.router,

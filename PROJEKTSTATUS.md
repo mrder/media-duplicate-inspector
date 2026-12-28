@@ -465,3 +465,23 @@ Nutzerwunsch: "Phase D sollte nochmal geprüft werden." Beim Review von `_match_
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
 | 28.12.2026 | Fix: `_match_fingerprints` markierte bereits geprüfte Paare bei jedem unveränderten Rerun erneut als stale; Spalte `matches.name_match_fingerprint` → `match_input_signature` umbenannt und methodenübergreifend genutzt (Migration `f1a2b3c4d5e6`) | pytest 166/4 skipped (1 neuer Test), ruff clean, tsc+Build grün | — |
+
+## Phase E, Teil 1: Joblog-Grenze + Indexwartung (28.12.2026)
+
+Nutzerwunsch: "Phase E weiter vorbereiten", konkret zuerst "Job-/Log-Limits + Indexwartung" (von vier vorgeschlagenen Phase-E-Teilstücken). Jobs (und über ON DELETE CASCADE ihre JobRoot-/ScanError-Zeilen) wuchsen bisher unbegrenzt — docs/06 nennt Phase E explizit "Cache-/Joblog-Limits" und "Indexwartung".
+
+**Umsetzung:**
+- Neues Modul `app/maintenance.py`: `prune_old_jobs()` löscht abgeschlossene Jobs (erkannt an gesetztem `finished_at` — laufende/wartende/pausierte Jobs haben das nie, werden also nie angefasst) älter als eine konfigurierbare Frist (`job_retention_days`, Default 90 Tage, 0 = deaktiviert); `vacuum_database()` führt `VACUUM` gegen die SQLite-Datei aus, höchstens einmal pro 7 Tage (Zeitpunkt in der bestehenden generischen `settings`-Tabelle vermerkt), läuft in einer eigenen AUTOCOMMIT-Verbindung außerhalb jeder ORM-Transaktion. `AuditLogEntry` (Admin-Aktionen) wird bewusst **nicht** geprunt — Sicherheits-/Nachvollziehbarkeitsprotokoll, kein Scan-Joblog.
+- Neuer Hintergrundtask `maintenance_loop()` (gleiches Muster wie `app/scheduler.py`), läuft einmal pro `maintenance_interval_hours` (Default 24h), in `app/main.py` wie Worker/Scheduler verdrahtet.
+- `job_retention_days` ist admin-editierbar über die bestehende generische `/api/v1/settings`-Route (gleiches Muster wie die Namensabgleich-Schwellen) und wird vom Hintergrundtask bei jedem Lauf live neu gelesen (Änderung wirkt ohne Neustart).
+- Neuer Router `app/routers/maintenance.py`: `GET /api/v1/maintenance/status` (Frist + letzter VACUUM-Zeitpunkt), `POST /api/v1/maintenance/run` (sofortiger manueller Lauf) — beide admin-only.
+- Frontend: neue Karte "Wartung — Joblog-Grenze" in den Einstellungen (Frist editierbar, "Jetzt aufräumen"-Button, zeigt letzten VACUUM-Zeitpunkt und das Ergebnis des letzten manuellen Laufs).
+
+**Testnachweise:** `backend/tests/test_maintenance.py` (8 neue Tests): alte abgeschlossene Jobs werden gelöscht, laufende/wartende Jobs nie; `retention_days=0` deaktiviert; Löschen kaskadiert korrekt zu JobRoot/ScanError; VACUUM läuft beim ersten Aufruf, dann nicht erneut vor Ablauf der Frist; DB-Einstellung hat Vorrang vor der Config-Datei; API verlangt Admin-Rechte. `pytest -q` → **173 passed, 4 skipped**, `ruff check app tests` → "All checks passed!", `npx tsc --noEmit` + `npm run build` fehlerfrei. **Manueller Browser-E2E** (Scratch-Server `mdi_e10`): neue Karte sichtbar inkl. automatisch bereits beim Start gelaufenem VACUUM-Zeitstempel; Frist auf 30 Tage geändert, gespeichert, nach Seiten-Reload weiterhin 30 (DB-Persistenz bestätigt); "Jetzt aufräumen" zeigt korrekt "0 Job(s) gelöscht." (kein VACUUM, da Mindestfrist seit dem automatischen Start-Lauf noch nicht abgelaufen war — Drosselung bestätigt).
+
+**Bewusste Abgrenzung:** Keine separaten "Ausschlussfenster" für Scan-Startzeiten (das ist ein eigenes, noch offenes Phase-E-Teilstück); PostgreSQL-spezifische Wartung (kein VACUUM-Äquivalent nötig) nicht implementiert, da PostgreSQL laut docs/06 "nur falls tatsächlich nötig" vorgesehen ist.
+
+### Entwicklungsprotokoll (Fortsetzung 13)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 28.12.2026 | Phase E, Teil 1: Joblog-Grenze (`job_retention_days`) + SQLite-Indexwartung (VACUUM), Hintergrundtask + Admin-API + Einstellungen-UI | pytest 173/4 skipped (8 neue Tests), ruff clean, tsc+Build grün, Browser-E2E (Frist-Änderung persistiert, manueller Lauf, Drosselung bestätigt) | Ausschlussfenster für Scan-Startzeiten noch offen (eigenes Phase-E-Teilstück) |

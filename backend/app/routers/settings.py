@@ -24,6 +24,9 @@ _INT_RANGES: dict[str, tuple[int, int]] = {
     "name_strong_min_score": (0, 100),
     "name_match_top_k": (1, 50),
     "name_match_max_pairs": (100, 200_000),
+    # 0 = Aufräumen deaktiviert, Jobs bleiben für immer stehen (Phase E:
+    # app/maintenance.py).
+    "job_retention_days": (0, 3650),
 }
 
 ALLOWED_KEYS = {"theme", "locale", *_INT_RANGES.keys()}
@@ -42,6 +45,7 @@ def _defaults_with_scan_thresholds() -> dict[str, Any]:
         "name_strong_min_score": scan.name_strong_min_score,
         "name_match_top_k": scan.name_match_top_k,
         "name_match_max_pairs": scan.name_match_max_pairs,
+        "job_retention_days": scan.job_retention_days,
     }
 
 

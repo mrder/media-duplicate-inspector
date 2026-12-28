@@ -440,3 +440,13 @@ class TmdbConfirmRequest(BaseModel):
     tmdb_id: int
     title: str = Field(min_length=1, max_length=256)
     year: int | None = Field(default=None, ge=1870, le=2200)
+
+
+class MaintenanceStatusOut(BaseModel):
+    job_retention_days: int
+    last_vacuum_at: datetime | None
+
+
+class MaintenanceRunOut(BaseModel):
+    pruned_jobs: int
+    vacuumed: bool

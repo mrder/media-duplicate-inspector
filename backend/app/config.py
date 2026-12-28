@@ -64,6 +64,10 @@ class ScanLimits:
     fingerprint_audio_min_score: int = 85
     fingerprint_match_top_k: int = 5
     fingerprint_match_max_pairs: int = 20_000
+    # Phase E: Joblog-Grenzen/Wartung (app/maintenance.py). 0 = deaktiviert,
+    # Jobs bleiben für immer stehen.
+    job_retention_days: int = 90
+    maintenance_interval_hours: int = 24
     default_exclude_globs: list[str] = field(
         default_factory=lambda: [
             "**/appdata/**",
@@ -187,6 +191,10 @@ def get_settings() -> Settings:
             fingerprint_audio_min_score=int(scan_cfg.get("fingerprint_audio_min_score", 85)),
             fingerprint_match_top_k=int(scan_cfg.get("fingerprint_match_top_k", 5)),
             fingerprint_match_max_pairs=int(scan_cfg.get("fingerprint_match_max_pairs", 20_000)),
+            job_retention_days=_env_int(
+                "MDI_JOB_RETENTION_DAYS", int(scan_cfg.get("job_retention_days", 90))
+            ),
+            maintenance_interval_hours=int(scan_cfg.get("maintenance_interval_hours", 24)),
             default_exclude_globs=list(
                 scan_cfg.get(
                     "exclude_globs",

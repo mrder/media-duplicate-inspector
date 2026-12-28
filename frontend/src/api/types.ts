@@ -294,6 +294,17 @@ export interface AppSettings {
   name_strong_min_score: number;
   name_match_top_k: number;
   name_match_max_pairs: number;
+  job_retention_days: number;
+}
+
+export interface MaintenanceStatus {
+  job_retention_days: number;
+  last_vacuum_at: string | null;
+}
+
+export interface MaintenanceRunResult {
+  pruned_jobs: number;
+  vacuumed: boolean;
 }
 
 export interface DashboardInfo {
