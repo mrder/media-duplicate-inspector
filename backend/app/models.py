@@ -165,6 +165,15 @@ class Media(Base):
     is_special: Mapped[bool | None] = mapped_column(Boolean)
     name_parse_version: Mapped[str | None] = mapped_column(String(16))
 
+    # TMDb-Zuordnung (optionale Anreicherung) — immer manuell vom Nutzer
+    # bestätigt, nie automatisch zugewiesen (AGENTS.md: keine aggressive
+    # automatische Zuweisung, Kandidaten bei Mehrdeutigkeit manuell bestätigen).
+    tmdb_id: Mapped[int | None] = mapped_column(Integer)
+    tmdb_title: Mapped[str | None] = mapped_column(String(256))
+    tmdb_year: Mapped[int | None] = mapped_column(Integer)
+    tmdb_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    tmdb_confirmed_by_user_id: Mapped[str | None] = mapped_column(String(36))
+
 
 class Fingerprint(Base):
     """Perzeptuelle Fingerprints einer Datei (Phase D). 1:1 zu File, analog Media."""

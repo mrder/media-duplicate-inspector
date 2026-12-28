@@ -152,6 +152,10 @@ def _media_to_out(media: Media) -> MediaOut:
         episode=media.episode,
         episode_is_absolute=media.episode_is_absolute,
         is_special=media.is_special,
+        tmdb_id=media.tmdb_id,
+        tmdb_title=media.tmdb_title,
+        tmdb_year=media.tmdb_year,
+        tmdb_confirmed_at=media.tmdb_confirmed_at,
     )
 
 

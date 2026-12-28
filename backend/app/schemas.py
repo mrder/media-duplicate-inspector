@@ -263,6 +263,10 @@ class MediaOut(BaseModel):
     episode: int | None = None
     episode_is_absolute: bool | None = None
     is_special: bool | None = None
+    tmdb_id: int | None = None
+    tmdb_title: str | None = None
+    tmdb_year: int | None = None
+    tmdb_confirmed_at: datetime | None = None
 
 
 class FileOut(BaseModel):
@@ -411,3 +415,28 @@ class DashboardOut(BaseModel):
 class HealthOut(BaseModel):
     status: str
     detail: dict[str, Any] = Field(default_factory=dict)
+
+
+class TmdbSettingsOut(BaseModel):
+    enabled: bool
+    has_api_key: bool
+
+
+class TmdbSettingsUpdate(BaseModel):
+    enabled: bool
+    # None = Schlüssel unverändert lassen; "" = Schlüssel löschen. Nie zurückgegeben
+    # (write-only, siehe docs/05: "Secrets-Felder Write-only, nach Speichern maskiert").
+    api_key: str | None = None
+
+
+class TmdbCandidateOut(BaseModel):
+    tmdb_id: int
+    title: str
+    year: int | None
+    overview: str | None
+
+
+class TmdbConfirmRequest(BaseModel):
+    tmdb_id: int
+    title: str = Field(min_length=1, max_length=256)
+    year: int | None = Field(default=None, ge=1870, le=2200)

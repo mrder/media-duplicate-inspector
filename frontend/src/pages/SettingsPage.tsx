@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../api/client";
-import type { AppSettings, User } from "../api/types";
+import type { AppSettings, TmdbSettings, User } from "../api/types";
 import { ErrorBanner, LoadingState } from "../components/Feedback";
 import { NOTIFY_STORAGE_KEY } from "../components/JobNotificationWatcher";
 import { useAuth } from "../context/AuthContext";
@@ -276,6 +276,77 @@ function FuzzyThresholdSettings() {
   );
 }
 
+function TmdbSettingsCard() {
+  const queryClient = useQueryClient();
+  const settingsQuery = useQuery({ queryKey: ["tmdb-settings"], queryFn: () => api.get<TmdbSettings>("/tmdb/settings") });
+  const [enabled, setEnabled] = useState(false);
+  const [apiKey, setApiKey] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (settingsQuery.data) setEnabled(settingsQuery.data.enabled);
+  }, [settingsQuery.data]);
+
+  async function save() {
+    setError(null);
+    setSuccess(null);
+    setBusy(true);
+    try {
+      await api.put("/tmdb/settings", { enabled, api_key: apiKey === "" ? undefined : apiKey });
+      setApiKey("");
+      setSuccess("Gespeichert.");
+      void queryClient.invalidateQueries({ queryKey: ["tmdb-settings"] });
+    } catch (err) {
+      setError(err instanceof ApiError ? String(err.detail) : "Speichern fehlgeschlagen.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="card">
+      <p className="section-title">TMDb-Anbindung (optional)</p>
+      <p className="faint" style={{ marginBottom: 12 }}>
+        Rein lesende Suche bei The Movie Database, um erkannte Filmtitel manuell einem TMDb-Eintrag zuzuordnen (Titel
+        + Jahr, keine Poster/Bilder). Standardmäßig deaktiviert; der API-Schlüssel wird ausschließlich serverseitig
+        verwendet und nach dem Speichern nie wieder im Klartext angezeigt. Ohne Aktivierung funktioniert die lokale
+        Suche unverändert weiter.
+      </p>
+      {error && <div className="error-banner">{error}</div>}
+      {success && <p className="faint">{success}</p>}
+      {settingsQuery.isLoading ? (
+        <LoadingState />
+      ) : (
+        <>
+          <div className="field">
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+              TMDb-Suche aktivieren
+            </label>
+          </div>
+          <div className="field">
+            <label htmlFor="tmdb-api-key">
+              API-Schlüssel {settingsQuery.data?.has_api_key ? "(gesetzt — leer lassen, um ihn zu behalten)" : "(nicht gesetzt)"}
+            </label>
+            <input
+              id="tmdb-api-key"
+              type="password"
+              placeholder={settingsQuery.data?.has_api_key ? "••••••••" : "TMDb-API-Lesezugriffstoken"}
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+            />
+          </div>
+          <button className="btn" onClick={() => void save()} disabled={busy}>
+            {busy ? "Wird gespeichert…" : "Speichern"}
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
 export default function SettingsPage() {
   const { user } = useAuth();
 
@@ -302,6 +373,7 @@ export default function SettingsPage() {
       {user?.role === "admin" ? (
         <>
           <FuzzyThresholdSettings />
+          <TmdbSettingsCard />
           <UserManagement />
         </>
       ) : (

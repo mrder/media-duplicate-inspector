@@ -146,6 +146,22 @@ export interface MediaInfo {
   episode: number | null;
   episode_is_absolute: boolean | null;
   is_special: boolean | null;
+  tmdb_id: number | null;
+  tmdb_title: string | null;
+  tmdb_year: number | null;
+  tmdb_confirmed_at: string | null;
+}
+
+export interface TmdbSettings {
+  enabled: boolean;
+  has_api_key: boolean;
+}
+
+export interface TmdbCandidate {
+  tmdb_id: number;
+  title: string;
+  year: number | null;
+  overview: string | null;
 }
 
 export interface FileEntry {

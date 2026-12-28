@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "../api/client";
-import type { FileEntry, FilesPage as FilesPageData, MediaInfo, RootInfo } from "../api/types";
+import { api, ApiError } from "../api/client";
+import type { FileEntry, FilesPage as FilesPageData, MediaInfo, RootInfo, TmdbCandidate } from "../api/types";
 import { EmptyState, ErrorBanner, LoadingState, StatusBadge } from "../components/Feedback";
+import { useAuth } from "../context/AuthContext";
 import { formatBytes, formatDateTime, formatDuration } from "../utils/format";
 
 const PAGE_SIZE = 50;
@@ -26,7 +27,129 @@ function mediaSummary(media: MediaInfo | null): string {
   return "—";
 }
 
+function TmdbPanel({
+  file,
+  media,
+  canManage,
+  onUpdated,
+}: {
+  file: FileEntry;
+  media: MediaInfo;
+  canManage: boolean;
+  onUpdated: (patch: Partial<MediaInfo>) => void;
+}) {
+  const [query, setQuery] = useState(media.title_guess ?? "");
+  const [year, setYear] = useState(media.year_guess ? String(media.year_guess) : "");
+  const [results, setResults] = useState<TmdbCandidate[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function search() {
+    setError(null);
+    setBusy(true);
+    setResults(null);
+    try {
+      const candidates = await api.get<TmdbCandidate[]>("/tmdb/search", {
+        query,
+        year: year ? Number(year) : undefined,
+      });
+      setResults(candidates);
+    } catch (err) {
+      setError(err instanceof ApiError ? String(err.detail) : "TMDb-Suche fehlgeschlagen.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirm(candidate: TmdbCandidate) {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.post(`/tmdb/files/${file.id}/confirm`, {
+        tmdb_id: candidate.tmdb_id,
+        title: candidate.title,
+        year: candidate.year,
+      });
+      onUpdated({
+        tmdb_id: candidate.tmdb_id,
+        tmdb_title: candidate.title,
+        tmdb_year: candidate.year,
+        tmdb_confirmed_at: new Date().toISOString(),
+      });
+      setResults(null);
+    } catch (err) {
+      setError(err instanceof ApiError ? String(err.detail) : "Bestätigen fehlgeschlagen.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function clearMatch() {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.delete(`/tmdb/files/${file.id}/match`);
+      onUpdated({ tmdb_id: null, tmdb_title: null, tmdb_year: null, tmdb_confirmed_at: null });
+    } catch (err) {
+      setError(err instanceof ApiError ? String(err.detail) : "Entfernen fehlgeschlagen.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div style={{ marginTop: 12 }}>
+      <p className="section-title">TMDb-Zuordnung</p>
+      {media.tmdb_id ? (
+        <p className="faint">
+          {media.tmdb_title} {media.tmdb_year ? `(${media.tmdb_year})` : ""} · TMDb-ID {media.tmdb_id}
+          {canManage && (
+            <button className="btn btn-secondary btn-small" style={{ marginLeft: 10 }} disabled={busy} onClick={() => void clearMatch()}>
+              Entfernen
+            </button>
+          )}
+        </p>
+      ) : (
+        <p className="faint">Keine TMDb-Zuordnung — immer manuell bestätigt, nie automatisch zugewiesen.</p>
+      )}
+      {canManage && !media.tmdb_id && (
+        <div>
+          {error && <div className="error-banner">{error}</div>}
+          <div className="toolbar">
+            <div className="field" style={{ marginBottom: 0 }}>
+              <label htmlFor="tmdb-query">Titel</label>
+              <input id="tmdb-query" value={query} onChange={(e) => setQuery(e.target.value)} />
+            </div>
+            <div className="field" style={{ marginBottom: 0 }}>
+              <label htmlFor="tmdb-year">Jahr (optional)</label>
+              <input id="tmdb-year" type="number" value={year} onChange={(e) => setYear(e.target.value)} style={{ width: 90 }} />
+            </div>
+            <button className="btn btn-secondary btn-small" disabled={busy || !query} onClick={() => void search()}>
+              {busy ? "Suche…" : "TMDb durchsuchen"}
+            </button>
+          </div>
+          {results && results.length === 0 && <p className="faint">Keine Treffer.</p>}
+          {results && results.length > 0 && (
+            <ul style={{ margin: "8px 0 0", paddingLeft: 18 }}>
+              {results.map((c) => (
+                <li key={c.tmdb_id} className="faint" style={{ marginBottom: 4 }}>
+                  {c.title} {c.year ? `(${c.year})` : ""}
+                  <button className="btn btn-secondary btn-small" style={{ marginLeft: 10 }} disabled={busy} onClick={() => void confirm(c)}>
+                    Bestätigen
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function FilesPage() {
+  const { user } = useAuth();
+  const canManage = user?.role === "admin";
   const [rootId, setRootId] = useState("");
   const [mediaType, setMediaType] = useState("");
   const [search, setSearch] = useState("");
@@ -383,6 +506,16 @@ export default function FilesPage() {
                 )}
               </tbody>
             </table>
+          )}
+          {selected.media?.status === "ok" && selected.media.kind === "video" && (
+            <TmdbPanel
+              file={selected}
+              media={selected.media}
+              canManage={canManage}
+              onUpdated={(patch) =>
+                setSelected((cur) => (cur && cur.media ? { ...cur, media: { ...cur.media, ...patch } } : cur))
+              }
+            />
           )}
           <p className="faint" style={{ marginTop: 8 }}>
             Namensbasierte Ähnlichkeit, Qualitätsbewertung und erweiterte Vergleichsmatrix folgen in einer späteren Phase-B-Stufe.

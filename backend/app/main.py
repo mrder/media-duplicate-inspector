@@ -29,6 +29,7 @@ from app.routers import (
     roots,
     schedules,
     settings as settings_router,
+    tmdb,
     users,
 )
 from app.scanner import recover_interrupted_jobs
@@ -94,6 +95,7 @@ for router in (
     comparisons.router,
     exports.router,
     settings_router.router,
+    tmdb.router,
     users.router,
 ):
     app.include_router(router)
