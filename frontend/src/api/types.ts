@@ -64,6 +64,11 @@ export interface JobProgress {
   errors?: number;
   current_root?: string | null;
   bytes_processed?: number;
+  stage_total?: number | null;
+  stage_processed?: number;
+  stage_started_at?: string | null;
+  stage_detail?: string | null;
+  [key: string]: unknown;
 }
 
 export interface Job {

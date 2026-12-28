@@ -736,3 +736,76 @@ def test_name_match_refreshes_when_inputs_change(app_env):
         final = db.query(MatchRecord).filter(MatchRecord.method == "name_fuzzy").one()
         assert final.id == match_id
         assert final.stale is True, "Bereits geprüftes Paar: Änderung muss als stale auffallen, nicht stillschweigend überschrieben werden"
+
+
+def test_progress_reports_stage_total_for_hash_and_metadata_stages(app_env, monkeypatch):
+    """Fortschrittsbalken/ETA (Nutzerwunsch 28.12.2026): hash/metadata müssen ihre
+    jeweilige Gesamtzahl *vorab* kennen (stage_total), bevor die erste Datei
+    verarbeitet ist (stage_processed startet bei 0 je Stufe) — sonst könnte das
+    Frontend keinen sinnvollen %/ETA-Balken zeichnen. discover/match/report haben
+    bewusst keine Gesamtzahl (None), statt eine erfundene Zahl vorzutäuschen."""
+    import app.scanner as scanner_module
+    from PIL import Image
+
+    from app.db import get_sessionmaker
+    from app.scanner import run_job_sync
+
+    scan_base = app_env["scan_base"]
+    root_dir = scan_base / "mix"
+    root_dir.mkdir()
+    # 3 gleich große Dateien: 2 inhaltsgleich (-> Vollhash-Kandidaten), 1 abweichend
+    # (scheidet schon beim Teilhash aus, siehe Teilhash-Abtastlänge in den Settings).
+    same_size_content = b"x" * 4096
+    (root_dir / "a.bin").write_bytes(same_size_content)
+    (root_dir / "b.bin").write_bytes(same_size_content)
+    (root_dir / "c.bin").write_bytes(b"y" * 4096)
+    Image.new("RGB", (10, 10), color=(1, 2, 3)).save(root_dir / "foto.jpg", "JPEG")
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = _make_root_row(db, "Mix", root_dir)
+        job = _make_job(db, [root.id])
+        job_id = job.id
+
+    snapshots: list[dict] = []
+    original_save_progress = scanner_module._save_progress
+
+    def _spying_save_progress(session_local_arg, job_id_arg, progress, stage=None):
+        original_save_progress(session_local_arg, job_id_arg, progress, stage=stage)
+        snapshots.append({"stage": stage, **progress.as_dict()})
+
+    monkeypatch.setattr(scanner_module, "_save_progress", _spying_save_progress)
+
+    run_job_sync(job_id)
+
+    hash_snapshots = [s for s in snapshots if s["stage"] == "hash"]
+    assert len(hash_snapshots) >= 2, "Mindestens Teilhash- und Vollhash-Substufe müssen je einen Snapshot liefern"
+
+    partial_starts = [s for s in hash_snapshots if (s.get("stage_detail") or "").startswith("Teilhash")]
+    assert partial_starts, "Kein Snapshot mit Teilhash-Detail gefunden"
+    assert partial_starts[0]["stage_total"] == 3, "Alle 3 gleich großen Dateien sind Teilhash-Kandidaten"
+    assert partial_starts[0]["stage_processed"] == 0, "Direkt nach Stufenstart darf noch nichts verarbeitet sein"
+
+    full_starts = [s for s in hash_snapshots if (s.get("stage_detail") or "").startswith("Vollhash")]
+    assert full_starts, "Kein Snapshot mit Vollhash-Detail gefunden"
+    assert full_starts[0]["stage_total"] == 2, "Nur a.bin/b.bin teilen sich einen Teilhash, c.bin scheidet vorher aus"
+    assert full_starts[0]["stage_processed"] == 0
+
+    metadata_snapshots = [
+        s for s in snapshots if s["stage"] == "metadata" and (s.get("stage_detail") or "").startswith("Technische")
+    ]
+    assert metadata_snapshots, "Metadaten-Stufe muss mindestens einen Snapshot mit eigener Gesamtzahl liefern"
+    assert metadata_snapshots[0]["stage_total"] == 1, "Nur foto.jpg ist eine Metadaten-Kandidatin"
+    assert metadata_snapshots[0]["stage_processed"] == 0, "Direkt nach Stufenstart darf noch nichts verarbeitet sein"
+    assert metadata_snapshots[-1]["stage_processed"] == 1, "Am Stufenende muss die einzige Kandidatin verarbeitet sein"
+
+    for s in snapshots:
+        if s.get("stage_total"):
+            assert s["stage_processed"] <= s["stage_total"], (
+                f"stage_processed darf stage_total nie überschreiten (Stufe {s['stage']})"
+            )
+
+    discover_or_match_snapshots = [s for s in snapshots if s["stage"] in ("discover", "match", "report", None)]
+    assert any(s.get("stage_total") is None for s in discover_or_match_snapshots), (
+        "discover/match/report dürfen keine erfundene Gesamtzahl vortäuschen"
+    )

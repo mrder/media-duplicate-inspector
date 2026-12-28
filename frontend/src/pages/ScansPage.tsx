@@ -1,7 +1,7 @@
 import { Fragment, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../api/client";
-import type { BrowseResult, DiscoveredRoot, Job, RootInfo, ScanErrorEntry } from "../api/types";
+import type { BrowseResult, DiscoveredRoot, Job, JobProgress, RootInfo, ScanErrorEntry } from "../api/types";
 import { ErrorBanner, LoadingState, StatusBadge } from "../components/Feedback";
 import { useAuth } from "../context/AuthContext";
 import { formatBytes, formatDateTime } from "../utils/format";
@@ -578,6 +578,53 @@ function JobErrorsPanel({ jobId }: { jobId: string }) {
   );
 }
 
+const STAGE_LABELS: Record<string, string> = {
+  discover: "Inventar (Dateien erfassen)",
+  hash: "Hashing (Duplikat-Erkennung)",
+  match: "Gruppierung",
+  metadata: "Technische Metadaten",
+  name_match: "Namensabgleich",
+  report: "Abschluss",
+};
+
+function formatDurationApprox(totalSeconds: number): string {
+  if (totalSeconds < 60) return "< 1 Min.";
+  const totalMinutes = Math.round(totalSeconds / 60);
+  if (totalMinutes < 60) return `ca. ${totalMinutes} Min.`;
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return minutes > 0 ? `ca. ${hours} Std. ${minutes} Min.` : `ca. ${hours} Std.`;
+}
+
+interface StageProgress {
+  percent: number;
+  processed: number;
+  total: number;
+  etaLabel: string | null;
+  detail: string | null;
+}
+
+/** Nur innerhalb einzelner Stufen (hash/metadata) ist die Gesamtzahl vorab
+ * bekannt (siehe app/scanner.py ProgressState) — bei discover/match/report
+ * gibt es bewusst keinen erfundenen Balken/ETA, sondern gar keinen. */
+function stageProgress(progress: JobProgress): StageProgress | null {
+  const total = progress.stage_total;
+  const processed = progress.stage_processed;
+  if (typeof total !== "number" || total <= 0 || typeof processed !== "number") return null;
+  const percent = Math.max(0, Math.min(100, Math.round((processed / total) * 100)));
+  let etaLabel: string | null = null;
+  const startedAtRaw = progress.stage_started_at;
+  if (typeof startedAtRaw === "string" && processed > 0 && processed < total) {
+    const elapsedSec = (Date.now() - new Date(startedAtRaw).getTime()) / 1000;
+    if (elapsedSec > 3) {
+      const rate = processed / elapsedSec;
+      if (rate > 0) etaLabel = formatDurationApprox((total - processed) / rate);
+    }
+  }
+  const detail = typeof progress.stage_detail === "string" ? progress.stage_detail : null;
+  return { percent, processed, total, etaLabel, detail };
+}
+
 function JobsList({ jobs, canManage, onChanged }: { jobs: Job[]; canManage: boolean; onChanged: () => void }) {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -610,7 +657,9 @@ function JobsList({ jobs, canManage, onChanged }: { jobs: Job[]; canManage: bool
           </tr>
         </thead>
         <tbody>
-          {jobs.map((job) => (
+          {jobs.map((job) => {
+            const sp = job.state === "running" ? stageProgress(job.progress) : null;
+            return (
             <Fragment key={job.id}>
               <tr className="group-row" onClick={() => setExpanded(expanded === job.id ? null : job.id)}>
                 <td>{formatDateTime(job.created_at)}</td>
@@ -618,7 +667,7 @@ function JobsList({ jobs, canManage, onChanged }: { jobs: Job[]; canManage: bool
                 <td>
                   <StatusBadge status={job.state} />
                 </td>
-                <td>{job.stage}</td>
+                <td>{STAGE_LABELS[job.stage] ?? job.stage}</td>
                 <td className="num">{job.progress.discovered ?? 0}</td>
                 <td className="num">{job.progress.processed ?? 0}</td>
                 <td className="num">{job.progress.errors ?? 0}</td>
@@ -644,6 +693,28 @@ function JobsList({ jobs, canManage, onChanged }: { jobs: Job[]; canManage: bool
                   </td>
                 )}
               </tr>
+              {sp && (
+                <tr onClick={(e) => e.stopPropagation()}>
+                  <td colSpan={canManage ? 8 : 7} style={{ paddingTop: 0, paddingBottom: 10 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                      <span className="faint" style={{ minWidth: 200 }}>
+                        {STAGE_LABELS[job.stage] ?? job.stage}
+                        {sp.detail ? ` – ${sp.detail}` : ""}
+                      </span>
+                      <div className="progress-bar" style={{ flex: "1 1 160px", maxWidth: 240 }}>
+                        <div style={{ width: `${sp.percent}%` }} />
+                      </div>
+                      <span className="faint" style={{ minWidth: 40, textAlign: "right" }}>
+                        {sp.percent}%
+                      </span>
+                      <span className="faint">
+                        {sp.processed}/{sp.total}
+                      </span>
+                      {sp.etaLabel && <span className="faint">· {sp.etaLabel} verbleibend</span>}
+                    </div>
+                  </td>
+                </tr>
+              )}
               {expanded === job.id && (
                 <tr className="member-row">
                   <td colSpan={canManage ? 8 : 7}>
@@ -675,7 +746,8 @@ function JobsList({ jobs, canManage, onChanged }: { jobs: Job[]; canManage: bool
                 </tr>
               )}
             </Fragment>
-          ))}
+            );
+          })}
         </tbody>
       </table>
     </div>

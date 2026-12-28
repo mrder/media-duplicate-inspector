@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import func
+from sqlalchemy import func, tuple_
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -66,7 +66,26 @@ class ProgressState:
     errors: int = 0
     current_root: str | None = None
     bytes_processed: int = 0
+    # Fortschrittsbalken/ETA (docs: Nutzerwunsch 28.12.2026, "Fortschrittbalken mit %
+    # und Zeitangabe"): im Unterschied zu `processed` oben (laeuft ueber die gesamte
+    # Joblaufzeit durch, wird nie zurueckgesetzt) zaehlt `stage_processed` nur
+    # innerhalb der *aktuellen* Verarbeitungsstufe, gegen ein vorab bekanntes
+    # `stage_total` - daraus lassen sich % und eine Restzeit-Schaetzung ableiten.
+    # None/0, wenn die Gesamtzahl fuer diese Stufe nicht vorab bekannt ist
+    # (discover: Dateizahl erst waehrend des Durchlaufs bekannt; match: einzelne
+    # DB-Transaktion ohne Zwischenstände) - dann zeigt das Frontend bewusst keinen
+    # Balken/keine ETA, statt eine erfundene Zahl vorzutaeuschen.
+    stage_total: int | None = None
+    stage_processed: int = 0
+    stage_started_at: str | None = None
+    stage_detail: str | None = None
     extra: dict = field(default_factory=dict)
+
+    def start_stage(self, total: int | None, detail: str | None = None) -> None:
+        self.stage_total = total
+        self.stage_processed = 0
+        self.stage_started_at = datetime.now(timezone.utc).isoformat()
+        self.stage_detail = detail
 
     def as_dict(self) -> dict:
         return {
@@ -75,6 +94,10 @@ class ProgressState:
             "errors": self.errors,
             "current_root": self.current_root,
             "bytes_processed": self.bytes_processed,
+            "stage_total": self.stage_total,
+            "stage_processed": self.stage_processed,
+            "stage_started_at": self.stage_started_at,
+            "stage_detail": self.stage_detail,
             **self.extra,
         }
 
@@ -298,6 +321,17 @@ def _hash_candidates(session_local, job_id: str, checker: CooperativeChecker,
         )
         dup_sizes = [r[0] for r in rows]
 
+    with session_local() as db:
+        partial_total = (
+            db.query(func.count(File.id))
+            .filter(File.state == "active", File.size_bytes.in_(dup_sizes), File.partial_hash.is_(None))
+            .scalar()
+            if dup_sizes
+            else 0
+        )
+    progress.start_stage(partial_total, detail="Teilhash (Größenkandidaten)")
+    _save_progress(session_local, job_id, progress, stage="hash")
+
     for size in dup_sizes:
         with session_local() as db:
             files_needing_partial = (
@@ -330,6 +364,7 @@ def _hash_candidates(session_local, job_id: str, checker: CooperativeChecker,
                     progress.errors += 1
                 db.commit()
             progress.processed += 1
+            progress.stage_processed += 1
         _save_progress(session_local, job_id, progress, stage="hash")
 
     # Stufe 2: Vollhash für (size, partial_hash) Kandidaten mit >1 Treffer.
@@ -343,6 +378,19 @@ def _hash_candidates(session_local, job_id: str, checker: CooperativeChecker,
             .all()
         )
         candidate_keys = [(r[0], r[1]) for r in rows]
+        full_total = (
+            db.query(func.count(File.id))
+            .filter(
+                File.state == "active",
+                File.full_hash.is_(None),
+                tuple_(File.size_bytes, File.partial_hash).in_(candidate_keys),
+            )
+            .scalar()
+            if candidate_keys
+            else 0
+        )
+    progress.start_stage(full_total, detail="Vollhash (Byte-Vergleich)")
+    _save_progress(session_local, job_id, progress, stage="hash")
 
     for size, partial_hash in candidate_keys:
         with session_local() as db:
@@ -380,6 +428,7 @@ def _hash_candidates(session_local, job_id: str, checker: CooperativeChecker,
                     progress.errors += 1
                 db.commit()
             progress.processed += 1
+            progress.stage_processed += 1
         _save_progress(session_local, job_id, progress, stage="hash")
 
 
@@ -448,6 +497,9 @@ def _extract_metadata(session_local, job_id: str, checker: CooperativeChecker, p
         file_ids = [f.id for f in candidates]
         root_paths = {r.id: r.container_path for r in db.query(Root).all()}
 
+    progress.start_stage(len(file_ids), detail="Technische Metadaten (ffprobe/Pillow)")
+    _save_progress(session_local, job_id, progress, stage="metadata")
+
     for file_id in file_ids:
         checker.tick()
         with session_local() as db:
@@ -470,6 +522,7 @@ def _extract_metadata(session_local, job_id: str, checker: CooperativeChecker, p
                 progress.errors += 1
                 db.commit()
                 progress.processed += 1
+                progress.stage_processed += 1
                 continue
 
             media = db.query(Media).filter(Media.file_id == f.id).first()
@@ -485,6 +538,7 @@ def _extract_metadata(session_local, job_id: str, checker: CooperativeChecker, p
                 progress.errors += 1
             db.commit()
         progress.processed += 1
+        progress.stage_processed += 1
         if progress.processed % CHECK_INTERVAL_FILES == 0:
             _save_progress(session_local, job_id, progress, stage="metadata")
     _save_progress(session_local, job_id, progress, stage="metadata")
@@ -874,32 +928,48 @@ def run_job_sync(job_id: str) -> None:
                     jr.discovered_count = progress.discovered
                     db.commit()
 
+        # progress.start_stage(None) vor jedem Stufenwechsel: ohne das würde ein
+        # Poll genau in diesem Moment noch stage_total/stage_processed/stage_detail
+        # der VORHERIGEN Stufe unter dem neuen job.stage-Namen anzeigen (z. B.
+        # "Technische Metadaten" mit dem Vollhash-Zählerstand) - _hash_candidates/
+        # _extract_metadata überschreiben das sofort selbst wieder mit der
+        # eigenen, korrekten Gesamtzahl; match/name_match/report kennen keine
+        # Gesamtzahl und bleiben deshalb bewusst auf None (kein Balken).
         if profile == "exact":
+            progress.start_stage(None)
             _save_progress(session_local, job_id, progress, stage="hash")
             _hash_candidates(session_local, job_id, checker, progress)
 
+            progress.start_stage(None)
             _save_progress(session_local, job_id, progress, stage="match")
             _build_exact_groups(session_local, job_id)
 
+            progress.start_stage(None)
             _save_progress(session_local, job_id, progress, stage="metadata")
             _extract_metadata(session_local, job_id, checker, progress)
 
+            progress.start_stage(None)
             _save_progress(session_local, job_id, progress, stage="name_match")
             _match_names(session_local, job_id, filters)
 
+            progress.start_stage(None)
             _save_progress(session_local, job_id, progress, stage="report")
         elif profile == "name_only":
             # Schonender Schnelldurchlauf (docs/03: HDD-Last reduzieren): bewusst
             # OHNE Voll-/Teilhash-Stufe (das teure Lesen ganzer Dateien). ffprobe/
             # Pillow liest nur Datei-Header/-Metadaten, kein Komplettdurchlauf.
+            progress.start_stage(None)
             _save_progress(session_local, job_id, progress, stage="metadata")
             _extract_metadata(session_local, job_id, checker, progress)
 
+            progress.start_stage(None)
             _save_progress(session_local, job_id, progress, stage="name_match")
             _match_names(session_local, job_id, filters)
 
+            progress.start_stage(None)
             _save_progress(session_local, job_id, progress, stage="report")
         else:
+            progress.start_stage(None)
             _save_progress(session_local, job_id, progress, stage="report")
 
         final_state = "completed_with_errors" if (any_partial or progress.errors) else "completed"

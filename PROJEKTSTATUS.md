@@ -299,3 +299,27 @@ Nutzer meldete nach dem Container-Update (neues Image gezogen, "Media"-Root gel�
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
 | 28.12.2026 | Ursache für "Scan-Wurzel 1 beim Update auf Platzhalter zurückgesetzt" gefunden (Unraid gleicht Config-Felder über Name/Target ab; ein früherer Commit dieser Session hatte Name/Target umbenannt) und mit XML-Kommentar + docs/03-Absatz dauerhaft als "nie wieder ändern"-Regel festgehalten | XML weiterhin wohlgeformt (minidom-Parse); reine Vorlagen-/Doku-Änderung, kein App-Code betroffen | Nutzer muss den echten Pfad einmalig erneut im Unraid-Template eintragen (bereits eingetretener Datenverlust lässt sich nicht automatisch rückgängig machen) |
+
+## Fortschrittsbalken + Restzeit-Schätzung für laufende Scans (28.12.2026, auf Nutzerwunsch)
+
+Nutzer: "wir könnten beim scannen/analysieren ruhig mal einen Fortschrittbalken mit % einbauen... und noch besser wäre eine Zeitangabe wie lange das noch ca. dauert. die Anzahl der Daten haben wir ja beim Erkennen drin, sodass wir das skalieren könnten."
+
+**Umsetzung:** `ProgressState` (`app/scanner.py`) bekommt `stage_total`/`stage_processed`/`stage_started_at`/`stage_detail`, zusätzlich zum bisherigen, über die gesamte Joblaufzeit durchlaufenden `processed`-Zähler. `start_stage(total, detail)` setzt diese pro Verarbeitungsstufe neu:
+- **Hash-Stufe** (`_hash_candidates`): zwei Unterstufen mit je eigener, vorab bekannter Gesamtzahl — Teilhash-Kandidaten (eine einzige COUNT-Abfrage über alle größengleichen Dateien statt der Pro-Gruppe-Schleife) und Vollhash-Kandidaten (COUNT über `(size, partial_hash)`-Paare per `tuple_(...).in_(...)`).
+- **Metadaten-Stufe** (`_extract_metadata`): Gesamtzahl ist die bereits vorab geladene Kandidatenliste (`len(file_ids)`), keine Zusatzabfrage nötig.
+- **discover/match/name_match/report**: bewusst **keine** Gesamtzahl (Dateizahl beim Entdecken erst während des Durchlaufs bekannt; Gruppierung/Namensabgleich laufen aktuell als eine einzelne DB-Transaktion ohne Zwischenstände) — kein erfundener Balken, lieber ehrlich keiner. Vor jedem Stufenwechsel setzt der Dispatcher jetzt `progress.start_stage(None)`, sonst hätte ein Poll genau im Übergangsmoment die Zahlen der *vorherigen* Stufe unter dem neuen Stufennamen gezeigt (im Test gefunden: "Technische Metadaten" zeigte kurz den alten Vollhash-Stand).
+
+**Frontend** (`ScansPage.tsx`): neue Zeile unter jedem laufenden Job — Stufenname (deutsches Label statt Rohwert wie "hash"/"metadata"), Balken (wiederverwendet die bereits vorhandene, bisher ungenutzte `.progress-bar`-CSS-Klasse), %, "X/Y", und ab >3 s Stufenlaufzeit eine Restzeit-Schätzung ("ca. N Min./Std. verbleibend") aus der bisherigen Verarbeitungsrate hochgerechnet. Ohne bekannte Gesamtzahl (discover/match/...) erscheint die Zeile gar nicht — keine Attrappe.
+
+**Testnachweise:**
+- Neuer Test `test_progress_reports_stage_total_for_hash_and_metadata_stages`: fängt alle `_save_progress`-Aufrufe ab (Monkeypatch) und prüft die Gesamtzahlen exakt nach: 3 gleich große Dateien (2 inhaltsgleich, 1 abweichend) → Teilhash-Gesamt 3, Vollhash-Gesamt 2 (nur die inhaltsgleichen); 1 Bilddatei → Metadaten-Gesamt 1; `stage_processed` startet bei jeder Stufe bei 0 und übersteigt nie `stage_total`; discover/match/report haben durchgehend `stage_total = None`.
+- `pytest -q` → **123 passed, 4 skipped** (1 neuer Test), `ruff check app tests` → "All checks passed!".
+- Frontend: `npx tsc --noEmit` + `npm run build` fehlerfrei.
+- **Manueller Browser-E2E** mit realistischer Last (3000 synthetische JPEGs, damit die Hash-Stufe tatsächlich mehrere Sekunden läuft, nicht in einem Poll-Zyklus durchrauscht): Balken erscheint mit "Hashing (Duplikat-Erkennung) – Teilhash (Größenkandidaten)", zeigt 2 % → 22 % → 63 % → 71 % über aufeinanderfolgende Polls korrekt steigend, inklusive "< 1 Min. verbleibend"-Restzeitanzeige ab dem zweiten Poll; sauberer Abbruch über "Abbrechen" während der Balken lief.
+
+**Noch nicht Teil dieser Änderung:** kein Fortschrittsbalken für discover/Gruppierung/Namensabgleich (siehe oben, bewusst); kein über alle Stufen hinweg einheitlicher Gesamt-%-Wert für den ganzen Job (jede Stufe hat ihre eigene, unterschiedlich große Kandidatenmenge — ein gemeinsamer Prozentwert wäre irreführend, siehe AGENTS.md "keine Vortäuschung").
+
+### Entwicklungsprotokoll (Fortsetzung 6)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 28.12.2026 | Fortschrittsbalken + Restzeit-Schätzung je Verarbeitungsstufe (hash/metadata) in `ProgressState`/`ScansPage.tsx`; Stufen ohne vorab bekannte Gesamtzahl (discover/match/name_match/report) zeigen bewusst keinen Balken | pytest 123/4 skipped (1 neuer Test, fängt alle Fortschritts-Snapshots ab), ruff clean, tsc+Build grün, Browser-E2E mit 3000 synthetischen Dateien (Balken 2%→71% über mehrere Polls, ETA-Anzeige bestätigt) | Kein Balken für discover/Gruppierung/Namensabgleich (Gesamtzahl dort nicht vorab bekannt bzw. keine Zwischenstände); kein einheitlicher Gesamt-%-Wert über den ganzen Job hinweg |
