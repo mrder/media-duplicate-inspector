@@ -22,6 +22,19 @@
   <DonateText/>
   <DonateLink/>
   <Requires/>
+  <!--
+    WICHTIG fuer jede kuenftige Bearbeitung dieser Datei: Unraid gleicht beim
+    Container-Update (Image *und* Template-Sync ueber Community Applications)
+    bereits eingetragene Nutzerwerte ueber Name/Target ab, nicht ueber die
+    Position im Dokument. Aendert sich Name ODER Target eines bestehenden
+    Config-Eintrags, erkennt Unraid ihn nicht wieder und setzt den neuen
+    Default-Wert ein - der echte, vom Nutzer eingetragene Pfad geht dabei
+    ohne Fehlermeldung verloren (live passiert am 28.12.2026, siehe
+    PROJEKTSTATUS.md und docs/03_ARCHITEKTUR_UND_UNRAID.md).
+    Beschreibung/Default/Reihenfolge duerfen sich aendern - Name und Target
+    eines einmal veroeffentlichten Config-Eintrags NIE. Ein neues Feld
+    bekommt einen neuen, noch nie verwendeten Name/Target.
+  -->
   <Config Name="WebUI-Port" Target="8080" Default="8788" Mode="tcp" Description="Port fuer Web-UI/API" Type="Port" Display="always" Required="true" Mask="false">8788</Config>
   <Config Name="Appdata" Target="/config" Default="/mnt/user/appdata/media-duplicate-inspector" Mode="rw" Description="Datenbank, Secrets, Bootstrap-Token. Vor dem ersten Start anlegen und ggf. auf 99:100 chown-en." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/media-duplicate-inspector</Config>
   <Config Name="Scan-Wurzel 1" Target="/scan/wurzel1" Default="/mnt/user/CHANGE_ME" Mode="ro" Description="ANPASSEN: echten Host-Pfad deiner ersten Freigabe eintragen (egal ob eine einzelne Kategorie oder ein kompletter Medien-Ordner mit Unterordnern - die App durchsucht Unterordner automatisch mit). Immer Read Only. Fuer weitere getrennte Laufwerke/Freigaben die optionalen Felder 'Scan-Wurzel 2'/'Scan-Wurzel 3' unten ausfuellen (ueber 'Diese Vorlage anzeigen'/erweiterte Ansicht sichtbar) oder per 'Add another Path' beliebig viele weitere ergaenzen (/scan/wurzel4, ...). Das Label in der App-Oberflaeche laesst sich nach dem Aktivieren jederzeit frei umbenennen, unabhaengig vom hier eingetragenen technischen Pfad." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/CHANGE_ME</Config>
