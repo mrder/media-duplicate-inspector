@@ -6,6 +6,24 @@ Dieses Verzeichnis enthält den Build für das Produktions-/Testimage
 ("NICHT direkt startfähig") — für echte Freigaben/PUID/PGID siehe dort
 und `docs/03_ARCHITEKTUR_UND_UNRAID.md`.
 
+## Fertiges Image statt lokalem Build (Unraid/Produktion)
+
+`.github/workflows/docker-publish.yml` baut das Image bei jedem Push
+auf `main` automatisch und veröffentlicht es nach
+`ghcr.io/mrder/media-duplicate-inspector:latest`. Damit entfällt der
+manuelle `docker build` auf dem Zielserver — Unraid (oder jeder andere
+Docker-Host) kann das Image direkt pullen.
+
+Einmalig nach dem ersten erfolgreichen Workflow-Lauf: Package-Sichtbarkeit
+auf GitHub von privat auf **öffentlich** stellen (github.com →
+dein Profil → „Packages" → `media-duplicate-inspector` → „Package
+settings" → „Change visibility" → „Public"), sonst kann Unraid ohne
+Registry-Login nicht pullen.
+
+Danach reicht als Repository-Feld `ghcr.io/mrder/media-duplicate-inspector:latest`
+statt eines lokal gebauten Tags — siehe `unraid-templates/` für eine
+fertig ausgefüllte Unraid-Vorlage.
+
 ## Lokaler Testlauf (auf einem Host mit Docker)
 
 ```bash

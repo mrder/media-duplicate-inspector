@@ -15,7 +15,10 @@ MDI_UID=$(id -u) MDI_GID=$(id -g) docker compose up --build
 # Setup-Token: docker/dev-data/config/secrets/bootstrap_token
 ```
 Details, Sicherheits-Defaults und bekannte Einschränkungen: `docker/README.md`.
-Für Unraid-Produktion: `examples/compose.example.yml` (echte Freigaben/PUID/PGID prüfen).
+Für Unraid-Produktion: `examples/compose.example.yml` (echte Freigaben/PUID/PGID prüfen) oder die fertige Vorlage in `unraid-templates/`.
+
+### Unraid-Installation ohne lokalen Build
+`.github/workflows/docker-publish.yml` veröffentlicht das Image bei jedem Push nach `ghcr.io/mrder/media-duplicate-inspector:latest`. `unraid-templates/media-duplicate-inspector.xml` ist eine fertig ausgefüllte Unraid-Docker-Vorlage (Port, Pfade, Variable, Sicherheits-Parameter) — Einrichtung in `unraid-templates/README.md`.
 
 ### Backend/Frontend direkt (ohne Docker, für Entwicklung)
 ```bash

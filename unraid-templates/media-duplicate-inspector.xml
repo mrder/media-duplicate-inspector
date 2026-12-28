@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>media-duplicate-inspector</Name>
+  <Repository>ghcr.io/mrder/media-duplicate-inspector:latest</Repository>
+  <Registry>https://github.com/mrder/media-duplicate-inspector/pkgs/container/media-duplicate-inspector</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/mrder/media-duplicate-inspector/issues</Support>
+  <Project>https://github.com/mrder/media-duplicate-inspector</Project>
+  <Overview>Selbst gehostete Web-App zur Inventarisierung und Erkennung von Dateiduplikaten/Medienvarianten. Phase A: Dateiinventar, exakte Duplikate (Groesse/Teilhash/Vollhash), Review-Workflow, CSV-Export. Keine automatische Loeschung - Quell-Freigaben werden ausschliesslich read-only eingebunden, der Nutzer entscheidet selbst anhand der angezeigten Belege. Vor dem ersten Start: mindestens einen Scan-Pfad unten auf eine echte, read-only gemountete Freigabe anpassen.</Overview>
+  <Category>Tools:</Category>
+  <WebUI>http://[IP]:[PORT:8788]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/mrder/media-duplicate-inspector/main/unraid-templates/media-duplicate-inspector.xml</TemplateURL>
+  <Icon/>
+  <ExtraParams>--read-only --tmpfs /tmp:size=256m,mode=1777 --security-opt no-new-privileges:true --cap-drop=ALL --pids-limit=128 --user 99:100</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires/>
+  <Config Name="WebUI-Port" Target="8080" Default="8788" Mode="tcp" Description="Port fuer Web-UI/API" Type="Port" Display="always" Required="true" Mask="false">8788</Config>
+  <Config Name="Appdata" Target="/config" Default="/mnt/user/appdata/media-duplicate-inspector" Mode="rw" Description="Datenbank, Secrets, Bootstrap-Token. Vor dem ersten Start anlegen und ggf. auf 99:100 chown-en." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/media-duplicate-inspector</Config>
+  <Config Name="Scan-Wurzel 1 (Beispiel: Filme)" Target="/scan/filme" Default="/mnt/user/CHANGE_ME_Filme" Mode="ro" Description="ANPASSEN: echten Host-Pfad deiner ersten Freigabe eintragen. Immer Read Only. Weitere Freigaben nach diesem Muster ueber 'Add another Path' ergaenzen (/scan/serien, /scan/fotos, ...)." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/CHANGE_ME_Filme</Config>
+  <Config Name="Zeitzone" Target="TZ" Default="Europe/Berlin" Mode="" Description="Zeitzone fuer Zeitstempel in der UI" Type="Variable" Display="always" Required="false" Mask="false">Europe/Berlin</Config>
+</Container>
