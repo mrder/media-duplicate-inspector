@@ -11,6 +11,7 @@
   <Project>https://github.com/mrder/media-duplicate-inspector</Project>
   <Overview>Selbst gehostete Web-App zur Inventarisierung und Erkennung von Dateiduplikaten/Medienvarianten. Phase A: Dateiinventar, exakte Duplikate (Groesse/Teilhash/Vollhash), Review-Workflow, CSV-Export. Keine automatische Loeschung - Quell-Freigaben werden ausschliesslich read-only eingebunden, der Nutzer entscheidet selbst anhand der angezeigten Belege. Vor dem ersten Start: mindestens einen Scan-Pfad unten auf eine echte, read-only gemountete Freigabe anpassen.</Overview>
   <Category>Tools:</Category>
+  <Icon>https://raw.githubusercontent.com/mrder/media-duplicate-inspector/main/unraid-templates/icon.png</Icon>
   <WebUI>http://[IP]:[PORT:8788]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/mrder/media-duplicate-inspector/main/unraid-templates/media-duplicate-inspector.xml</TemplateURL>
   <Icon/>

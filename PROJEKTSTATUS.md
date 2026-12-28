@@ -177,5 +177,6 @@ Nutzer meldete während eines echten Testlaufs auf dem Server (Job "Mit Fehlern"
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
 | 28.12.2026 | Phase B, Slice 3: Qualitätsregeln/Behaltensprofile (5 Profile, transparente Einzelverdikte statt Rangfolge) + Vergleichsmatrix auf 6 Sektionen (docs/08) erweitert | pytest 95/4 skipped, ruff clean, tsc+build clean, Browser-E2E mit zwei echten Pillow-JPEGs (alle Sektionen korrekt gerendert, Profilwechsel fehlerfrei, "Nur Unterschiede" korrekt) | Docker-Build ungetestet (minimales Risiko); freies Dateien-Mehrfach-Select fehlt noch (Slice 4); Slice 4 (volle Tabellen-UX, Export-Erweiterung) |
+| 28.12.2026 | Release-Härtung für öffentliche Nutzung: echte LAN-IP aus `examples/config.example.yml` entfernt (Platzhalter eingesetzt); Unraid-Vorlage um `<Icon>` ergänzt (bisher fehlte es ganz, daher "?"-Icon im Docker-Tab) | XML wohlgeformt geprüft (minidom), Icon als 256×256-PNG verifiziert (Pillow); Repo-weite Grep-Prüfung auf IPs/Pfade/Keys/Tokens — keine weiteren Funde | GHCR-Update-Erkennung bei Unraid ist host-seitig (manuelles "Check for Updates" nötig), keine Codeänderung möglich |
 
 Bei jeder Phase aktualisieren: konkrete Dateien, Entscheidungen, Testkommandos und Ergebnisse, bekannte Fehler, nächste Schritte.
