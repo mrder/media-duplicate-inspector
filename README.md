@@ -5,7 +5,7 @@
 
 Status dieses Pakets ursprünglich: Entwicklungsauftrag, Spezifikation und Umsetzungsvorgaben; noch keine lauffähige Anwendung. Alle Beispieldaten sind fiktiv.
 
-**Aktueller Stand (28.12.2026): Phase A ist implementiert und getestet** (Backend, Frontend, automatisierte Tests, manueller Browser-Durchlauf). Details, Testnachweise und offene Punkte: siehe `PROJEKTSTATUS.md`. Der Docker-Build selbst wurde noch nicht auf einem echten Docker-Host ausgeführt (siehe `docker/README.md`).
+**Aktueller Stand (28.12.2026): Phase A sowie Phase B, Slices 1–3 sind implementiert und getestet** (Backend, Frontend, automatisierte Tests, manuelle Browser-Durchläufe), produktiv auf einem echten Unraid-Host im Einsatz. Details, Testnachweise und offene Punkte: siehe `PROJEKTSTATUS.md`.
 
 ### Schnellstart (Entwicklung, Docker)
 ```bash
@@ -65,3 +65,6 @@ cd ../frontend && npm install && npm run build
 - Für Unraid mit vielen Platten, Docker-Containern und VMs: inkrementell, pausierbar, begrenzte CPU/IO, ohne Array-Neustart.
 
 Arbeitsname und vorgeschlagener Stack sind anpassbar; die Sicherheitsregeln und Abnahmekriterien gelten verbindlich.
+
+### Version & Lizenz
+Die oben angegebene "KI-Agent-Projektpaket"-Version ist die Version dieser Spezifikation/Doku, nicht die der laufenden App. Die tatsächliche App-Version (SemVer) steht in `backend/app/version.py`, wird über `GET /api/v1/health` ausgeliefert und im Footer der Weboberfläche angezeigt. Lizenz: [MIT](LICENSE) — © 2026 [mrder](https://github.com/mrder).

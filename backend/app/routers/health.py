@@ -8,6 +8,7 @@ from app.db import get_db
 from app.models import Job, User
 from app.schemas import HealthOut
 from app.security import require_admin
+from app.version import APP_BUILD, APP_VERSION, RELEASE_DATE
 
 router = APIRouter(prefix="/api/v1", tags=["health"])
 
@@ -25,7 +26,13 @@ def health(db: Session = Depends(get_db)) -> HealthOut:
     setup_complete = db.query(User).count() > 0
     return HealthOut(
         status="ok" if db_ok else "degraded",
-        detail={"database": db_ok, "setup_complete": setup_complete},
+        detail={
+            "database": db_ok,
+            "setup_complete": setup_complete,
+            "version": APP_VERSION,
+            "build": APP_BUILD,
+            "release_date": RELEASE_DATE,
+        },
     )
 
 

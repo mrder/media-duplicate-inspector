@@ -75,9 +75,37 @@ select {
 }
 
 .app-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+.app-body {
   display: grid;
   grid-template-columns: 220px 1fr;
-  min-height: 100vh;
+  flex: 1;
+}
+
+.app-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 20px;
+  border-top: 1px solid var(--border-soft);
+  background: var(--bg-elevated);
+  color: var(--text-faint);
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+
+.app-footer a {
+  color: var(--text-faint);
+  text-decoration: underline;
+}
+
+.app-footer a:hover {
+  color: var(--accent);
 }
 
 .sidebar {
@@ -492,8 +520,12 @@ label {
 }
 
 @media (max-width: 860px) {
-  .app-shell {
+  .app-body {
     grid-template-columns: 1fr;
+  }
+  .app-footer {
+    font-size: 11px;
+    padding: 8px 12px;
   }
   .sidebar {
     position: sticky;
