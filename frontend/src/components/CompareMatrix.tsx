@@ -252,7 +252,16 @@ export default function CompareMatrix({ fileIds, onClose }: Props) {
   function rowIsIdentical(row: Row): boolean {
     if (!result) return false;
     const values = result.files.map((cf) => row.render(cf.file, cf));
-    return values.every((v) => JSON.stringify(v) === JSON.stringify(values[0]));
+    try {
+      const first = JSON.stringify(values[0]);
+      return values.every((v) => JSON.stringify(v) === first);
+    } catch {
+      // Manche Zellen rendern React-Elemente, die sich nicht sicher in JSON
+      // umwandeln lassen (z. B. Eingabefelder mit Event-Handlern). In dem
+      // Fall lieber konservativ als "unterschiedlich" werten (Zeile bleibt
+      // sichtbar/markiert) statt die ganze Vergleichsmatrix abstürzen zu lassen.
+      return false;
+    }
   }
 
   return (
