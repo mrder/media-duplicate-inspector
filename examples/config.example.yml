@@ -84,7 +84,7 @@ scan:
 integrations:
   jellyfin:
     enabled: false
-    base_url: "http://192.168.178.79:8096"
+    base_url: "http://DEIN-JELLYFIN-HOST:8096"
     api_key_file: /config/secrets/jellyfin_api_key
     page_size: 200
     timeout_seconds: 15
