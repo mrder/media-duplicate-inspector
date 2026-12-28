@@ -26,12 +26,17 @@ def _make_job(db, root_ids, profile="fingerprint"):
     return job
 
 
-def _draw_motif(size):
+def _draw_motif(size, variant=False):
     img = Image.new("RGB", size, (10, 20, 30))
     draw = ImageDraw.Draw(img)
     w, h = size
     draw.ellipse([0, 0, w * 0.6, h * 0.6], fill=(230, 230, 230))
     draw.ellipse([w * 0.4, h * 0.4, w, h], fill=(20, 150, 20))
+    if variant:
+        # Kleine, zusätzliche Form: ändert den pHash spürbar (Hamming-Distanz
+        # ~4 von 64 Bit), bleibt aber klar über dem Mindest-Score (85) und in
+        # mindestens einem der 4 Mehrband-Buckets weiterhin ein Kandidat.
+        draw.rectangle([w * 0.05, h * 0.85, w * 0.2, h * 0.95], fill=(200, 50, 50))
     return img
 
 
@@ -78,6 +83,99 @@ def test_fingerprint_profile_finds_similar_images_and_skips_unrelated(app_env):
         assert match.category in ("image_similar", "image_similar_strong")
         evidence = match.evidence_json
         assert "phash_similarity" in evidence
+
+
+def test_fingerprint_match_does_not_reflag_reviewed_pair_when_unchanged(app_env):
+    """Vorher: `_match_fingerprints` überschrieb bei JEDEM Lauf `evaluated_at`
+    und setzte `stale` neu auf `reviewed`, selbst wenn sich an den zugrunde
+    liegenden Fingerprints seit der letzten Bewertung gar nichts geändert
+    hatte — ein bereits von Hand geprüftes Paar wäre bei jedem erneuten
+    Fingerprint-Scan wieder als stale aufgetaucht. Jetzt (wie bei
+    `_match_names`/`match_input_signature`): unverändert -> gar nicht
+    anfassen; nur eine echte Änderung der Eingaben darf ein bereits geprüftes
+    Paar als stale markieren."""
+    from app.db import get_sessionmaker
+    from app.models import MatchRecord, Review
+    from app.scanner import run_job_sync
+
+    scan_base = app_env["scan_base"]
+    root_dir = scan_base / "bilder2"
+    root_dir.mkdir()
+
+    _draw_motif((240, 240)).save(root_dir / "urlaub_4k.jpg", "JPEG", quality=95)
+    _draw_motif((240, 240)).resize((120, 120)).save(root_dir / "VACATION_export.jpg", "JPEG", quality=95)
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = _make_root_row(db, "Bilder2", root_dir)
+        root_id = root.id
+        job1 = _make_job(db, [root_id])
+        job1_id = job1.id
+    run_job_sync(job1_id)
+
+    with session_local() as db:
+        match = db.query(MatchRecord).filter(MatchRecord.method == "image_phash").one()
+        match_id = match.id
+        first_evaluated_at = match.evaluated_at
+        first_signature = match.match_input_signature
+        assert match.stale is False
+        assert first_signature is not None
+
+    # Unveränderter Rerun: darf weder evaluated_at noch stale anfassen.
+    with session_local() as db:
+        job2 = _make_job(db, [root_id])
+        job2_id = job2.id
+    run_job_sync(job2_id)
+
+    with session_local() as db:
+        unchanged = db.query(MatchRecord).filter(MatchRecord.id == match_id).one()
+        assert unchanged.evaluated_at == first_evaluated_at
+        assert unchanged.match_input_signature == first_signature
+        assert unchanged.stale is False
+
+        # Von Hand reviewen, dann erneut unverändert laufen lassen — das war
+        # exakt der Bug: stale wäre hier vorher auf True gekippt.
+        db.add(Review(target_type="pair", target_id=match_id, status="reviewed"))
+        db.commit()
+
+    with session_local() as db:
+        job3 = _make_job(db, [root_id])
+        job3_id = job3.id
+    run_job_sync(job3_id)
+
+    with session_local() as db:
+        reviewed_unchanged = db.query(MatchRecord).filter(MatchRecord.id == match_id).one()
+        assert reviewed_unchanged.evaluated_at == first_evaluated_at, (
+            "Unveränderte Eingaben dürfen auch bei bereits geprüftem Paar nicht neu bewertet werden"
+        )
+        assert reviewed_unchanged.stale is False, (
+            "Kein echter Eingabewechsel -> darf trotz Review-Status nicht als stale aufgetaucht sein"
+        )
+
+        # Jetzt eine echte Änderung: die Datei auf der Platte wird überschrieben
+        # (anders als beim Namensabgleich-Test reicht eine reine DB-Mutation der
+        # Fingerprint-Zeile hier nicht aus — `input_signature` hängt am echten
+        # `File.stat_signature`, ein `discover` am Anfang jedes Jobs würde eine
+        # nur simulierte DB-Änderung sonst wieder überschreiben).
+        from app.models import File
+
+        left_file = db.query(File).filter(File.id == reviewed_unchanged.left_file_id).one()
+        left_path = root_dir / left_file.relative_path
+
+    _draw_motif((240, 240), variant=True).save(left_path, "JPEG", quality=95)
+
+    with session_local() as db:
+        job4 = _make_job(db, [root_id])
+        job4_id = job4.id
+    run_job_sync(job4_id)
+
+    with session_local() as db:
+        changed = db.query(MatchRecord).filter(MatchRecord.id == match_id).one()
+        assert changed.evaluated_at > first_evaluated_at
+        assert changed.match_input_signature != first_signature
+        assert changed.stale is True, (
+            "Echte Eingabeänderung an bereits geprüftem Paar muss weiterhin als stale auffallen"
+        )
 
 
 def test_fingerprint_profile_requires_metadata_stage_for_video_duration(app_env):

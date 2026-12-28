@@ -450,3 +450,18 @@ Nutzerwunsch (vierter und letzter der vier priorisierten Folgepunkte): optionale
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
 | 28.12.2026 | TMDb-Anbindung (optional, rein lesend): Einstellungen (Write-only-Schlüssel), Suche, manuelles Bestätigen/Entfernen pro Datei | pytest 165/4 skipped (9 neue Tests, httpx gemockt), ruff clean, tsc+Build grün, Browser-E2E (echter TMDb-Host, Fehlerpfad mit Fake-Schlüssel bestätigt) | Jellyfin/Radarr/Sonarr bewusst nicht enthalten; Docker-Build mit `httpx` als Direktabhängigkeit noch nicht auf echtem Host verifiziert |
+
+## Fix: Phase D markierte bereits geprüfte Fingerprint-Treffer bei jedem Rerun erneut als stale (28.12.2026, bei erneuter Prüfung von Phase D gefunden)
+
+Nutzerwunsch: "Phase D sollte nochmal geprüft werden." Beim Review von `_match_fingerprints` fiel auf, dass die Funktion (anders als das strukturell gleichartige `_match_names`) bei **jedem** Lauf des Profils "fingerprint" sämtliche gefundenen Kandidatenpaare bedingungslos überschrieb: `evaluated_at` wurde immer neu gesetzt und `stale` immer auf `reviewed` gesetzt — auch wenn sich an den zugrunde liegenden Fingerprints seit der letzten Bewertung nichts geändert hatte. Konkret: Ein Nutzer prüft ein Bild-/Video-/Audio-Ähnlichkeitspaar und markiert es als "geprüft" — beim nächsten erneuten Scan mit Profil "fingerprint" (z. B. über einen Zeitplan) wäre das Paar sofort wieder als "stale" (veraltet/neu zu prüfen) aufgetaucht, obwohl sich nichts geändert hat. Das widerspricht dem eigenen Docstring ("bei abweichender Neubewertung als stale markiert") und dem bei `_match_names` bereits korrekt gelösten Muster.
+
+**Ursache:** `_match_names` erkennt unveränderte Paare über eine gespeicherte Eingaben-Signatur (`name_match_fingerprint`, Spalte auf `matches`) und überspringt sie komplett, wenn sich nichts geändert hat. `_match_fingerprints` hatte keine entsprechende Signatur und bewertete deshalb bei jedem Lauf blind neu.
+
+**Fix:** Die Spalte `matches.name_match_fingerprint` wurde methodenneutral zu `match_input_signature` umbenannt (Migration `f1a2b3c4d5e6`) und wird jetzt auch von der Fingerprint-Bewertung genutzt. Neuer Helfer `_fingerprint_pair_signature()` (sortierte `Fingerprint.input_signature` beider Seiten + Algorithmus-Version); `_record()` in `_match_fingerprints` überspringt ein Paar jetzt vollständig, wenn die Signatur unverändert ist (kein `evaluated_at`-Bump, kein erneutes `stale`-Setzen) — identisch zum Verhalten von `_match_names` bei unveränderten Eingaben.
+
+**Testnachweis:** Neuer Test `test_fingerprint_match_does_not_reflag_reviewed_pair_when_unchanged` in `backend/tests/test_scanner_fingerprint.py`: läuft den Job dreimal unverändert (inkl. nach einem gesetzten Review) und bestätigt, dass `evaluated_at`/`stale` unangetastet bleiben; überschreibt die Bilddatei danach real mit einer leicht veränderten Variante (Hamming-Distanz 4 von 64 Bit, Score 94, bleibt in 2 von 4 Mehrband-Buckets ein Kandidat) und bestätigt, dass eine **echte** Änderung das bereits geprüfte Paar weiterhin korrekt als stale markiert. `pytest -q` → **166 passed, 4 skipped** (1 neuer Test), `ruff check app tests` → "All checks passed!", `npx tsc --noEmit` + `npm run build` weiterhin fehlerfrei (reine Backend-Änderung, Frontend unberührt).
+
+### Entwicklungsprotokoll (Fortsetzung 12)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 28.12.2026 | Fix: `_match_fingerprints` markierte bereits geprüfte Paare bei jedem unveränderten Rerun erneut als stale; Spalte `matches.name_match_fingerprint` → `match_input_signature` umbenannt und methodenübergreifend genutzt (Migration `f1a2b3c4d5e6`) | pytest 166/4 skipped (1 neuer Test), ruff clean, tsc+Build grün | — |

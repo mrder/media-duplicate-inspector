@@ -340,12 +340,15 @@ class MatchRecord(Base):
     # method="name_fuzzy" gesetzt — erlaubt serverseitiges Sortieren/Filtern nach der
     # Namensähnlichkeit (0-100), ohne das JSON-Feld bei jeder Abfrage parsen zu müssen.
     name_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    # Fingerabdruck der Eingaben (Titel/Jahr/Dauer/Staffel/Episode beider Seiten),
-    # mit denen dieser Treffer zuletzt bewertet wurde — nur für method="name_fuzzy".
-    # Ändert sich einer der Werte (z.B. nach erneuter Titel-Erkennung), wird das
-    # Paar beim nächsten Scan neu bewertet statt für immer unverändert stehen zu
-    # bleiben (vorher: stale blieb technisch immer False, siehe PROJEKTSTATUS.md).
-    name_match_fingerprint: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    # Signatur der Eingaben (bei "name_fuzzy": Titel/Jahr/Dauer/Staffel/Episode
+    # beider Seiten; bei "image_phash"/"video_phash"/"audio_chromaprint":
+    # Fingerprint.input_signature beider Seiten), mit der dieser Treffer
+    # zuletzt bewertet wurde. Ändert sich einer der Werte, wird das Paar beim
+    # nächsten Scan neu bewertet statt für immer unverändert stehen zu bleiben
+    # (vorher bei Namensabgleich: stale blieb technisch immer False, siehe
+    # PROJEKTSTATUS.md). Methodenübergreifend genutzt, daher methodenneutral
+    # benannt (bis 28.12.2026 "name_match_fingerprint").
+    match_input_signature: Mapped[str | None] = mapped_column(String(512), nullable=True)
 
 
 class Review(Base):

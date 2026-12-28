@@ -690,6 +690,15 @@ def _fingerprint_evidence(kind: str, result) -> list[dict]:  # noqa: ANN001 - Un
     ]
 
 
+def _fingerprint_pair_signature(fpa: Fingerprint, fpb: Fingerprint) -> str:
+    """Eingaben, aus denen ein Fingerprint-Treffer berechnet wurde — ändert
+    sich hier etwas (z.B. Datei erneut analysiert nach Änderung), muss das
+    Paar neu bewertet werden. Reihenfolge-unabhängig (sortiert), da Bild-,
+    Video- und Audio-Kandidaten je nach Bucket-Iteration in wechselnder
+    a/b-Reihenfolge ankommen können."""
+    return "::".join(sorted([fpa.input_signature, fpb.input_signature])) + f"|{FP_MATCH_VERSION}"
+
+
 def _match_fingerprints(session_local, job_id: str) -> None:
     """Fingerprint-Kandidaten bilden und bewerten (Phase D).
 
@@ -706,6 +715,12 @@ def _match_fingerprints(session_local, job_id: str) -> None:
     allen gemeinsamen Bändern/Bucket-Fenstern herausfällt — der alte
     MatchRecord bleibt dann unverändert stehen, bis ein neuer Lauf das Paar
     erneut als Kandidat findet. Kein persistenter Index, kein Rebuild-Trigger.
+
+    Wie bei `_match_names`: ein bereits vorhandener, unveränderter Treffer
+    wird bei einem erneuten Lauf nicht angefasst (kein `evaluated_at`-Bump,
+    kein erneutes `stale`-Setzen) — sonst würde jeder weitere `fingerprint`-
+    Lauf ein bereits von Hand geprüftes Paar wieder als stale markieren, auch
+    wenn sich an den zugrunde liegenden Fingerprints gar nichts geändert hat.
     """
     settings = get_settings()
     scan = settings.scan
@@ -741,7 +756,10 @@ def _match_fingerprints(session_local, job_id: str) -> None:
                 return False
             return True
 
-        def _record(method: str, a_id: str, b_id: str, category: str, evidence: list[dict], conflicts: list[dict]) -> None:
+        def _record(
+            method: str, a_id: str, b_id: str, category: str, evidence: list[dict],
+            conflicts: list[dict], input_signature: str,
+        ) -> None:
             nonlocal pair_count
             left_id, right_id = sorted([a_id, b_id])
             existing = (
@@ -753,6 +771,14 @@ def _match_fingerprints(session_local, job_id: str) -> None:
                 )
                 .first()
             )
+            if existing is not None and existing.match_input_signature == input_signature:
+                # Unveränderte Eingaben seit der letzten Bewertung — nichts zu
+                # tun, insbesondere kein erneutes `stale`-Setzen bei bereits
+                # geprüften Paaren (siehe Docstring oben).
+                pair_count += 1
+                candidates_per_file[a_id] = candidates_per_file.get(a_id, 0) + 1
+                candidates_per_file[b_id] = candidates_per_file.get(b_id, 0) + 1
+                return
             reviewed = existing is not None and (
                 db.query(Review)
                 .filter(
@@ -771,6 +797,7 @@ def _match_fingerprints(session_local, job_id: str) -> None:
             existing.evidence_json = json.dumps(evidence, ensure_ascii=False)
             existing.conflicts_json = json.dumps(conflicts, ensure_ascii=False)
             existing.evaluated_at = datetime.now(timezone.utc)
+            existing.match_input_signature = input_signature
             existing.stale = reviewed
             pair_count += 1
             candidates_per_file[a_id] = candidates_per_file.get(a_id, 0) + 1
@@ -806,12 +833,14 @@ def _match_fingerprints(session_local, job_id: str) -> None:
                     _record(
                         "image_phash", fa.id, fb.id, result.category,
                         _fingerprint_evidence("image", result), [],
+                        _fingerprint_pair_signature(fpa, fpb),
                     )
         db.commit()
 
         # Video: Mehrband-Index über Einzel-Frames, Kandidatenbildung auf Videoebene
         video_buckets: dict[tuple[int, int], set[str]] = {}
         video_frames: dict[str, list[tuple[int, str]]] = {}
+        video_fp_by_id: dict[str, Fingerprint] = {}
         for f, fp in by_kind["video"]:
             if not fp.frame_hashes_json:
                 continue
@@ -819,6 +848,7 @@ def _match_fingerprints(session_local, job_id: str) -> None:
                 (item["t_ms"], item["phash_hex"]) for item in json.loads(fp.frame_hashes_json)
             )
             video_frames[f.id] = frames
+            video_fp_by_id[f.id] = fp
             for _, phash_hex in frames:
                 for key in band_keys(phash_hex):
                     video_buckets.setdefault(key, set()).add(f.id)
@@ -844,6 +874,7 @@ def _match_fingerprints(session_local, job_id: str) -> None:
             _record(
                 "video_phash", a_id, b_id, result.category,
                 _fingerprint_evidence("video", result), [],
+                _fingerprint_pair_signature(video_fp_by_id[a_id], video_fp_by_id[b_id]),
             )
         db.commit()
 
@@ -880,6 +911,7 @@ def _match_fingerprints(session_local, job_id: str) -> None:
                 _record(
                     "audio_chromaprint", fa.id, fb.id, result.category,
                     _fingerprint_evidence("audio", result), result.conflicts,
+                    _fingerprint_pair_signature(fpa, fpb),
                 )
         db.commit()
 
@@ -1151,7 +1183,7 @@ def _match_names(session_local, job_id: str, filters: JobFilters | None = None) 
                 record.stale = True
                 continue
             fingerprint = _name_match_fingerprint(left, right)
-            if fingerprint == record.name_match_fingerprint:
+            if fingerprint == record.match_input_signature:
                 continue
             result = evaluate_pair(
                 left,
@@ -1160,7 +1192,7 @@ def _match_names(session_local, job_id: str, filters: JobFilters | None = None) 
                 strong_min_score=strong_min_score,
             )
             was_reviewed = record.id in reviewed_pair_ids
-            record.name_match_fingerprint = fingerprint
+            record.match_input_signature = fingerprint
             if result is None:
                 # Nicht mehr kandidatentauglich — alten Beleg nicht löschen
                 # (ggf. schon von Hand geprüft), nur als veraltet kennzeichnen.
@@ -1215,7 +1247,7 @@ def _match_names(session_local, job_id: str, filters: JobFilters | None = None) 
                         evidence_json=json.dumps(_name_match_evidence(result), ensure_ascii=False),
                         conflicts_json=json.dumps(result.conflicts, ensure_ascii=False),
                         name_score=result.name_score,
-                        name_match_fingerprint=_name_match_fingerprint(left, right),
+                        match_input_signature=_name_match_fingerprint(left, right),
                     )
                     db.add(new_record)
                     existing_pairs[(left_id, right_id)] = new_record

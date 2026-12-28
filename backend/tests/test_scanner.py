@@ -698,7 +698,7 @@ def test_name_match_refreshes_when_inputs_change(app_env):
         match = db.query(MatchRecord).filter(MatchRecord.method == "name_fuzzy").one()
         match_id = match.id
         first_evaluated_at = match.evaluated_at
-        first_fingerprint = match.name_match_fingerprint
+        first_fingerprint = match.match_input_signature
         assert match.stale is False
         assert first_fingerprint is not None
 
@@ -717,7 +717,7 @@ def test_name_match_refreshes_when_inputs_change(app_env):
     with session_local() as db:
         refreshed = db.query(MatchRecord).filter(MatchRecord.method == "name_fuzzy").one()
         assert refreshed.id == match_id, "Paar darf nicht dupliziert werden, nur aktualisiert"
-        assert refreshed.name_match_fingerprint != first_fingerprint
+        assert refreshed.match_input_signature != first_fingerprint
         assert refreshed.evaluated_at > first_evaluated_at
         assert refreshed.stale is False, "Noch nicht von Hand geprüft -> still aktualisieren, nicht stale"
 
