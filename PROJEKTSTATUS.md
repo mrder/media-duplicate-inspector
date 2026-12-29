@@ -643,3 +643,53 @@ Indexwartung, Performance-Benchmark 10k/100k, Backup/Upgrade/Rollback-
 Doku, Root-Mapping-Assistent. Aus docs/06 weiterhin offen für Phase E:
 Ausschlussfenster für Scan-Startzeiten, Mehrsprachigkeit, optionale
 PostgreSQL-Migration.
+
+## Namensabgleich-Verbesserung + visuelle Vorschau in der Vergleichsmatrix (29.12.2026)
+
+Anlass: Auf dem echten Server erzeugte der Namensabgleich tausende
+"Nur Namenshinweis"-Treffer zwischen WhatsApp-/Kamera-Videos
+(`VID-20220910-WA0000.mp4` vs. `VID-20210125-WA0018.mp4`, Pagination
+"1–20 von 20001"). Ursache war **keine** fehlerhafte Metadaten-
+Kreuzvalidierung (Dauer/Jahr wurden bereits korrekt gegengeprüft),
+sondern dass Kamera-/Messenger-Autonamen (Gerätepräfix + Datum/Zähler)
+rein zeichenkettenbasiert zufällig ähnlich aussehen.
+
+- `backend/app/title_parser.py` (Version title-v2): neue Erkennung
+  `_looks_like_capture_dump()` für Autonamen (WhatsApp `VID-`/`IMG-`/
+  `AUD-`, Android `VID_`/`PXL_`/`DSC_`, GoPro, Screenrecorder u. a.) —
+  solche Dateien bekommen `title_guess = None` und **keinen** Fallback
+  auf den (für alle Dateien identischen) Ordnernamen, nehmen also gar
+  nicht erst am Namensabgleich teil. Ein echter Titel mit Zahlen
+  ("Spider Man 2") bleibt unberührt, da immer mindestens ein echtes
+  Wort-Token vorhanden ist (bewusst nicht zu aggressiv ausgrenzend).
+- `backend/app/name_matcher.py` (Version name-v2): ein klarer
+  Dauer-Widerspruch (>5 % Abweichung) wird jetzt als sichtbarer
+  `duration_conflict` geführt (Kategorie "Konflikt" statt stillschweigend
+  nur niedrigerer Score) — konsistent mit der bestehenden Behandlung von
+  Jahr-/Episoden-Konflikten.
+- `backend/app/scanner.py`: `_name_match_fingerprint` bezieht jetzt die
+  Algorithmusversion mit ein, damit eine reine Logikänderung (wie diese)
+  auch bei unveränderten Dateien zur Neubewertung bestehender Treffer
+  beim nächsten Scan führt (vorher nur bei geänderten Titel-/Jahr-/
+  Dauer-Werten) — bestehende WhatsApp-Namenstreffer werden beim nächsten
+  Scan als "veraltet" markiert, nicht gelöscht.
+- Neue visuelle Vorschau in der Vergleichsmatrix: `backend/app/
+  thumbnails.py` (Bild-Thumbnail via Pillow, Video-Einzelframe via
+  ffmpeg, beides nur lesend, nichts dauerhaft gespeichert) + Route
+  `GET /api/v1/files/{id}/thumbnail`, eingebunden als neue "Vorschau"-
+  Sektion ganz oben in `CompareMatrix.tsx` (`ThumbnailCell`, mit
+  Fallback-Text statt kaputtem Bild bei Audio/sonstigen Dateien oder
+  Extraktionsfehlern, z. B. fehlendem ffmpeg).
+- Das tiefere Problem "gleicher Film in anderer Qualität, komplett
+  anderer Dateiname" wird bereits durch Phase D (perzeptuelle
+  Fingerprints, Profil "fingerprint") abgedeckt — hier nicht erneut
+  gelöst.
+- Bewusst nicht Teil dieser Änderung: manuelle Auswahl/Aufräumen
+  (Löschen/Verschieben von Duplikaten) — laut AGENTS.md Abschnitt 2
+  ausdrücklich ein eigenes, späteres Feature mit gesonderter
+  Nutzerfreigabe, kein Bestandteil dieser Spezifikation.
+
+### Entwicklungsprotokoll (Fortsetzung 17)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 29.12.2026 | Namensabgleich: Kamera-/Messenger-Autonamen ausgeschlossen (title-v2), Dauer-Widerspruch jetzt sichtbarer Konflikt (name-v2), Algorithmusversion erzwingt Neubewertung; neue Vorschau (Bild-Thumbnail/Videoframe) in der Vergleichsmatrix (`app/thumbnails.py`, `GET /files/{id}/thumbnail`) | pytest 187/4 skipped (10 neue Tests: Titel-Parser, Name-Matcher, Thumbnails, API), 1 vorbestehender unabhängiger Flake (`test_scheduler_triggers_due_schedule_and_skips_disabled_root`, reproduziert auch isoliert vor dieser Änderung); ruff clean; tsc+Build grün; Browser-E2E (Scratch-Server: WhatsApp-Namenspaar erzeugt keinen Treffer mehr, Bild-Vorschau zeigt echtes Bild, Video-Vorschau fällt ohne ffmpeg sauber auf Hinweistext zurück) | Bestehende WhatsApp-Namenstreffer auf dem echten Server werden erst beim nächsten Scan als "veraltet" markiert, nicht automatisch bereinigt; Video-Vorschau in dieser Entwicklungsumgebung nicht mit echtem ffmpeg verifiziert (hier nicht installiert) |

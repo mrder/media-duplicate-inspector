@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 
 from rapidfuzz import fuzz
 
-ALGORITHM_VERSION = "name-v1"
+ALGORITHM_VERSION = "name-v2"
 
 _TRAILING_NUMBER_RE = re.compile(r"(\d+|[ivxlcdm]+)$")
 
@@ -121,8 +121,16 @@ def evaluate_pair(
     year_match, year_conflict = _year_match_score(a, b)
     duration_match = _duration_match_score(a, b)
     episode_conflict = _episode_conflict(a, b)
+    # Dauer klar unterschiedlich (>5 % relative Abweichung, docs/02 §3:
+    # "wenn der Name ähnlich, die Dauer aber ganz anders ist, ist das ein
+    # sichtbarer Widerspruch, kein bloßes Fehlen von Evidenz").
+    duration_conflict = (
+        {"type": "duration_conflict", "left": a.duration_ms, "right": b.duration_ms}
+        if duration_match == 0
+        else None
+    )
 
-    conflicts = [c for c in (year_conflict, episode_conflict) if c is not None]
+    conflicts = [c for c in (year_conflict, episode_conflict, duration_conflict) if c is not None]
 
     weights: list[tuple[float, int]] = [(0.60, n_score)]
     if year_match is not None:

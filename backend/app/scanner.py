@@ -1081,7 +1081,11 @@ def _name_match_fingerprint(left: NameCandidateInput, right: NameCandidateInput)
     def side(x: NameCandidateInput) -> str:
         return f"{x.title_guess}|{x.year_guess}|{x.duration_ms}|{x.season}|{x.episode}"
 
-    return f"{side(left)}::{side(right)}"
+    # Algorithmusversion mit einbeziehen: ändert sich nur die Bewertungslogik
+    # (evaluate_pair), ohne dass sich Titel/Jahr/Dauer einer Datei ändern,
+    # muss das Paar trotzdem neu bewertet werden statt für immer auf dem
+    # alten Stand stehen zu bleiben.
+    return f"{NAME_MATCH_VERSION}::{side(left)}::{side(right)}"
 
 
 def _name_match_evidence(result: NameMatchResult) -> list[dict]:

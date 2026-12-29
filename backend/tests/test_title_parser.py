@@ -76,3 +76,32 @@ def test_parent_folder_fallback_when_filename_has_no_usable_title():
 def test_unknown_extension_is_kept_as_part_of_stem():
     p = parse_filename("random.xyz")
     assert p.title_guess == "random xyz"
+
+
+def test_whatsapp_video_autoname_has_no_title_guess():
+    p = parse_filename("VID-20220910-WA0000.mp4", parent_folder="WhatsApp Video")
+    assert p.title_guess is None
+    # Kein Fallback auf den (für tausende Dateien identischen) Ordnernamen.
+    assert p.title_guess_source == "filename"
+
+
+def test_android_camera_autoname_has_no_title_guess():
+    p = parse_filename("VID_20220910_193012.mp4", parent_folder="Camera")
+    assert p.title_guess is None
+
+
+def test_pixel_camera_autoname_has_no_title_guess():
+    p = parse_filename("PXL_20230101_120000.mp4")
+    assert p.title_guess is None
+
+
+def test_real_title_with_numbers_is_not_treated_as_autoname():
+    p = parse_filename("Spider Man 2.mkv")
+    assert p.title_guess == "spider man 2"
+
+
+def test_single_numeric_token_is_not_treated_as_autoname():
+    # Nur ein Token -> _looks_like_capture_dump greift bewusst nicht
+    # (siehe test_standalone_numeric_title_without_release_tokens_stays_unguessed).
+    p = parse_filename("2001.mkv")
+    assert p.title_guess == "2001"

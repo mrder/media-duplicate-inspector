@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { api } from "../api/client";
+import { api, exportUrl } from "../api/client";
 import type { ComparisonResult, FileEntry, MediaInfo, QualityProfile } from "../api/types";
 import { ErrorBanner, LoadingState } from "./Feedback";
 import { formatBytes, formatDateTime } from "../utils/format";
@@ -33,6 +33,22 @@ function mediaCell(
   if (!kinds.includes(m.kind)) return FAINT("nicht zutreffend");
   const value = extract(m);
   return value === null || value === undefined || value === "" ? FAINT("—") : value;
+}
+
+function ThumbnailCell({ file }: { file: FileEntry }) {
+  const [failed, setFailed] = useState(false);
+  if (file.media_type !== "image" && file.media_type !== "video") {
+    return FAINT("keine Vorschau für diesen Medientyp");
+  }
+  if (failed) return FAINT("keine Vorschau verfügbar");
+  return (
+    <img
+      src={exportUrl(`/files/${file.id}/thumbnail`)}
+      alt=""
+      style={{ maxWidth: 220, maxHeight: 220, display: "block", borderRadius: 4, objectFit: "contain" }}
+      onError={() => setFailed(true)}
+    />
+  );
 }
 
 export default function CompareMatrix({ fileIds, onClose }: Props) {
@@ -77,6 +93,16 @@ export default function CompareMatrix({ fileIds, onClose }: Props) {
   const result = mutation.data;
 
   const sections: { title: string; rows: Row[] }[] = [
+    {
+      title: "Vorschau",
+      rows: [
+        {
+          label: "Bild/Frame",
+          alwaysShow: true,
+          render: (f) => <ThumbnailCell file={f} />,
+        },
+      ],
+    },
     {
       title: "Identität",
       rows: [

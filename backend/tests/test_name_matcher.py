@@ -76,15 +76,17 @@ def test_missing_title_returns_none():
     assert evaluate_pair(a, b) is None
 
 
-def test_duration_mismatch_beyond_threshold_scores_zero_but_not_conflict():
+def test_duration_mismatch_beyond_threshold_is_a_visible_conflict():
+    # Gleicher Name, aber Dauer komplett unterschiedlich: das ist ein
+    # sichtbarer Widerspruch (z. B. unterschiedliche Filme/Episoden mit
+    # zufällig ähnlichem Namen), kein bloßes "keine weitere Evidenz".
     a = _f("a", "interstellar", duration_ms=10_000_000)
     b = _f("b", "interstellar", duration_ms=5_000_000)
     result = evaluate_pair(a, b)
     assert result is not None
     assert result.duration_match == 0
-    # Dauer allein ist kein harter Konflikt in dieser Implementierung,
-    # kann aber eine eigene Fassung andeuten -> Score sinkt entsprechend.
-    assert result.weighted_score < 100
+    assert result.category == "name_conflict"
+    assert any(c["type"] == "duration_conflict" for c in result.conflicts)
 
 
 def test_bucket_key_uses_first_title_word():

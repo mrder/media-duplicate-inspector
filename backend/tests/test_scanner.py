@@ -345,6 +345,35 @@ def test_name_only_profile_skips_hashing_but_finds_name_candidates(app_env):
         assert db.query(MatchRecord).filter(MatchRecord.method == "full_hash").count() == 0
 
 
+def test_name_only_profile_excludes_whatsapp_autoname_videos(app_env):
+    """Kamera-/Messenger-Autonamen (WhatsApp "VID-...-WA...") sind rein
+    zufällig zeichenkettenähnlich (Gerätepräfix + Datum/Zähler) - dürfen
+    keine Namens-Kandidaten erzeugen, auch wenn sie im selben Ordner liegen
+    (sonst Tausende bedeutungslose Treffer bei echten Bibliotheken)."""
+    from app.db import get_sessionmaker
+    from app.models import File, MatchRecord
+    from app.scanner import run_job_sync
+
+    scan_base = app_env["scan_base"]
+    root_dir = scan_base / "whatsapp"
+    root_dir.mkdir()
+    (root_dir / "VID-20220910-WA0000.mp4").write_bytes(b"clip a content" * 50)
+    (root_dir / "VID-20210125-WA0018.mp4").write_bytes(b"clip b content, different" * 50)
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = _make_root_row(db, "WhatsApp", root_dir)
+        job = _make_job(db, [root.id], profile="name_only")
+        job_id = job.id
+
+    run_job_sync(job_id)
+
+    with session_local() as db:
+        files = db.query(File).all()
+        assert len(files) == 2
+        assert db.query(MatchRecord).filter(MatchRecord.method == "name_fuzzy").count() == 0
+
+
 def test_job_filters_limit_what_gets_newly_indexed(app_env):
     """Pro-Job-Filter (docs/04): media_types/extensions/min_size_bytes schränken
     nur ein, was *dieser* Job neu inventarisiert — kein Effekt auf Dateien, die

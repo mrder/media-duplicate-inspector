@@ -12,10 +12,25 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
-ALGORITHM_VERSION = "title-v1"
+ALGORITHM_VERSION = "title-v2"
 
 _SEPARATORS_RE = re.compile(r"[._\-()\[\]{}]+")
 _WHITESPACE_RE = re.compile(r"\s+")
+
+# Kamera-/Messenger-Autonamen (WhatsApp "VID-20220910-WA0000", Android
+# "VID_20220910_193012"/"PXL_...", diverse Kamerapräfixe, Screenrecorder):
+# reine Zeichenkettenähnlichkeit zwischen zwei solcher Namen ist bedeutungslos,
+# da sie nur aus Gerätepräfix + Datum/Zähler bestehen und rein zufällig
+# ähnlich aussehen (bestätigt an echten Daten: Tausende Namens-"Treffer"
+# zwischen völlig unabhängigen WhatsApp-Videos). Nur Tokens, die ENTWEDER
+# reine Ziffern ENTWEDER ein bekanntes Gerätepräfix(+Ziffern) sind, UND bei
+# denen mindestens ein Gerätepräfix-Token vorkommt, gelten als Autoname -
+# ein echter Titel mit eingestreuten Zahlen (z. B. "Spider Man 2") hat immer
+# mindestens ein "echtes" Wort-Token und bleibt unberührt.
+_CAPTURE_PREFIX_RE = re.compile(
+    r"^(vid|img|mov|mvi|pxl|dsc|dscn|dscf|wa|mvimg|gopro|gp|dji|"
+    r"screenrecording|screenrecord|screen|recording|rec|clip|snap|snapchat|video|insta360)(\d+)?$"
+)
 
 _SEASON_EPISODE_RE = re.compile(r"\bS(\d{1,2})E(\d{1,3})(?:E(\d{1,3}))?\b", re.IGNORECASE)
 _SEASON_EPISODE_X_RE = re.compile(r"\b(\d{1,2})[x×](\d{1,3})\b", re.IGNORECASE)
@@ -85,6 +100,22 @@ def _extract_season_episode(tokens_text: str) -> tuple[int | None, int | None, b
         is_special = bool(_SPECIAL_RE.search(tokens_text))
         return season, episode, False, is_special
     return None, None, False, bool(_SPECIAL_RE.search(tokens_text))
+
+
+def _looks_like_capture_dump(tokens: list[str]) -> bool:
+    """True, wenn alle Tokens Ziffern oder bekannte Kamera-/Messenger-
+    Gerätepräfixe sind UND mindestens ein Gerätepräfix-Token dabei ist."""
+    if len(tokens) < 2:
+        return False
+    has_prefix_token = False
+    for t in tokens:
+        if t.isdigit():
+            continue
+        if _CAPTURE_PREFIX_RE.match(t):
+            has_prefix_token = True
+            continue
+        return False
+    return has_prefix_token
 
 
 def _extract_edition(normalized: str) -> str | None:
@@ -171,10 +202,14 @@ def parse_filename(filename: str, parent_folder: str | None = None) -> ParsedTit
             title_tokens = " ".join(title_tokens).replace(phrase, "").split()
 
     title_tokens = _strip_trailing_release_segment(title_tokens)
-    title_guess = " ".join(title_tokens).strip() or None
+    is_capture_dump = _looks_like_capture_dump(title_tokens)
+    title_guess = None if is_capture_dump else (" ".join(title_tokens).strip() or None)
     source = "filename"
 
-    if (not title_guess or len(title_guess) < 2) and parent_folder:
+    # Kein Fallback auf den Ordnernamen für Autonamen: der Ordner (z. B.
+    # "WhatsApp Video") ist für alle Dateien darin identisch und würde das
+    # Problem nur verschieben (alle Dateien bekämen denselben "Titel").
+    if not is_capture_dump and (not title_guess or len(title_guess) < 2) and parent_folder:
         fallback = normalize_title(parent_folder)
         if fallback:
             title_guess = fallback
