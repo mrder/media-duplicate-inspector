@@ -752,3 +752,25 @@ unerwarteter Datenverlust aussieht).
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
 | 29.12.2026 | Aufräumfunktion (Quarantäne): `MDI_QUARANTINE_DIR` + `Root.cleanup_enabled` Zwei-Schalter-Gate, `app/cleanup.py`, Migration `b2d4e6f8a1c3`, neue Routen (`/cleanup/status`, `/roots/{id}/cleanup-enable|disable`, `/groups/{id}/quarantine-plan|quarantine`), Frontend-UI auf Scans-/Treffer-Seite, `AGENTS.md`-Ausnahme dokumentiert | pytest 215/4 skipped (15 neue Tests: `test_cleanup.py`, `test_api_cleanup.py`), derselbe 1 vorbestehende unabhängige Flake wie oben; ruff clean; tsc+Build grün; Browser-E2E (Scratch-Server: ohne `MDI_QUARANTINE_DIR` zeigt UI korrekt den Deaktiviert-Hinweis; mit gesetzter ENV-Variable schlägt das Scharfstellen einer Root korrekt mit "Beschreibbarkeit nicht bestätigbar, fail-closed" fehl, da diese Windows-Entwicklungsumgebung kein `/proc/self/mountinfo` hat — der volle Erfolgspfad mit tatsächlich verschobener Datei ist stattdessen in `test_cleanup.py::test_execute_moves_files_and_records_entries` und `test_api_cleanup.py::test_quarantine_group_full_success_path` über einen gemockten beschreibbaren Mount verifiziert) | Der volle Erfolgspfad (Root-Mount tatsächlich beschreibbar) ist hier nur über gemockten `check_mount_readonly` getestet, nicht gegen einen echten Linux-Mount — Verifikation gegen den echten Docker-Build/Unraid-Server steht noch aus; kein "Wiederherstellen"-Button (Daten dafür liegen in `quarantine_entries`, UI ist ein möglicher späterer Slice) |
+
+## Fix: Vergleichsmatrix erschien nicht als Popup (29.12.2026, Nutzerrückmeldung)
+
+Anlass: Nutzer meldete, die Vergleichsmatrix (`CompareMatrix.tsx`) erscheine nicht als
+Popup/Frame, sondern wurde dort eingefügt, wo der auslösende Button in der normalen
+Seite steht — bei der Öffnung aus der Namensähnlichkeit-Kandidatenliste musste man
+dafür erst weit nach unten scrollen, da die Komponente bislang nur eine normale
+`<div className="card">` ohne Overlay/Modal-Styling war.
+
+- `frontend/src/components/CompareMatrix.tsx`: äußerer Wrapper ist jetzt ein echtes
+  Overlay (`position: fixed`, `inset: 0`, dunkler Backdrop, zentriert, scrollbar bei
+  langem Inhalt), schließt per Klick auf den Backdrop oder Escape-Taste zusätzlich zum
+  bestehenden "Schließen"-Button. Betrifft alle drei Aufrufstellen in
+  `MatchesPage.tsx` gleichermaßen, da der Fix an der Komponente selbst ansetzt.
+- Kein erstes Modal/Overlay-Muster im Projekt vorhanden gewesen — keine bestehende
+  CSS-Klasse wiederverwendet, stattdessen Inline-Styles analog zum übrigen
+  Komponentenstil.
+
+### Entwicklungsprotokoll (Fortsetzung 19)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 29.12.2026 | Fix: `CompareMatrix.tsx` als echtes Overlay/Popup (fixed+Backdrop+zentriert+Escape/Klick-außerhalb-zum-Schließen) statt normalem Seiteninhalt | tsc+Build grün; Browser-E2E (Scratch-Server: Öffnen aus Treffer-Seite zeigt Matrix sofort als zentriertes Overlay ohne Scrollen, Escape schließt sauber zurück zur Treffer-Seite) | Keine automatisierten Frontend-Tests für dieses Projekt vorhanden (nur tsc+Build als Verifikation, wie bei allen bisherigen Frontend-Änderungen) |

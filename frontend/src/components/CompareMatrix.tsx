@@ -78,6 +78,14 @@ export default function CompareMatrix({ fileIds, onClose }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
   function recompute(nextReference = referenceId, nextKeep = keepIds, nextProfile = qualityProfile) {
     setReferenceId(nextReference);
     setKeepIds(nextKeep);
@@ -291,7 +299,25 @@ export default function CompareMatrix({ fileIds, onClose }: Props) {
   }
 
   return (
-    <div className="card" style={{ marginTop: 16 }}>
+    <div
+      role="dialog"
+      aria-modal="true"
+      style={{
+        position: "fixed",
+        inset: 0,
+        zIndex: 1000,
+        background: "rgba(0, 0, 0, 0.65)",
+        display: "flex",
+        justifyContent: "center",
+        alignItems: "flex-start",
+        padding: "32px 16px",
+        overflowY: "auto",
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+    <div className="card" style={{ maxWidth: 1100, width: "100%", margin: 0 }}>
       <div className="page-header" style={{ marginBottom: 10 }}>
         <div>
           <p className="section-title" style={{ margin: 0 }}>
@@ -405,6 +431,7 @@ export default function CompareMatrix({ fileIds, onClose }: Props) {
           <p className="faint">Rein hypothetische Berechnung im App-Index. Es wird keine Mediendatei verändert.</p>
         </div>
       )}
+    </div>
     </div>
   );
 }
