@@ -804,3 +804,33 @@ liest sich wie die Restzeit des *gesamten* Scans.
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
 | 29.12.2026 | Fix: Restzeit-Label in `ScansPage.tsx` klargestellt ("… für diese Teilstufe") + neue Zeile "Danach folgen noch: …" mit den laut Scanprofil noch ausstehenden Stufen | tsc+Build grün; Browser-Verifikation im Scratch-Server mit händisch eingefügtem `jobs`-Datensatz (Stufe "hash": zeigt Hinweis mit den drei Folgestufen; Stufe "name_match": Hinweis korrekt ausgeblendet, da danach nur noch "Abschluss" kommt) | Keine automatisierte Gesamt-Scan-Restzeit — weiterhin bewusst nicht umgesetzt; auf dem echten Server mit den ~127.000 Dateien noch nicht erneut live beobachtet |
+
+## Gesamtstatus-Leiste + Lebenszeichen für laufende Scans (29.12.2026, Nutzerrückmeldung "keine Ahnung ob der hängt")
+
+Anlass: direkte Folgerückmeldung zur vorigen Änderung — die Teilstufen-Klarstellung half zwar
+beim Verständnis, aber der Nutzer wollte ausdrücklich einen Balken, der den **Gesamtstatus**
+des ganzen Jobs zeigt, nicht nur eine einzelne Teilstufe, plus ein Mittel zu erkennen, ob ein
+Job wirklich hängt oder nur gerade an einer großen Einzeldatei arbeitet.
+
+Bewusst **keine** erfundene Gesamt-Prozentzahl (AGENTS.md "keine Vortäuschung" — die Stufen
+eines Jobs haben völlig unterschiedliche, vorab nicht bekannte Kosten; eine gewichtete
+Gesamtzahl wäre Rätselraten). Stattdessen:
+
+- `frontend/src/pages/ScansPage.tsx`: neue `OverallStageBar` — eine Kachel pro echter Stufe des
+  gewählten Profils (`PROFILE_STAGE_ORDER`, ohne "Abschluss"): bereits durchlaufene Stufen voll
+  gefüllt, die laufende Stufe zeigt ihren eigenen echten %-Anteil, falls bekannt (wiederverwendet
+  `stageProgress`), sonst eine pulsierende Markierung ("läuft, aber ohne messbaren Anteil" —
+  z. B. Inventar/Gruppierung/Namensabgleich), kommende Stufen bleiben leer. Dazu "Stufe N von M"
+  als Text. Die bisherige Teilstufen-Zeile (%/ETA) bleibt als zweite, sekundäre Zeile erhalten.
+- Neu: "zuletzt aktiv vor Xs/Min." aus dem bereits vorhandenen, bisher im Frontend ungenutzten
+  `Job.heartbeat_at` — beantwortet direkt "hängt der jetzt?". Tooltip weist darauf hin, dass eine
+  sehr große Einzeldatei bei Vollhash (liest die komplette Datei) länger ohne neue Meldung
+  bleiben kann, ohne dass der Job hängt (`CooperativeChecker.tick()` meldet sich nur zwischen
+  Dateien, nicht während einer einzelnen langen Leseoperation).
+- `frontend/src/styles/global.css`: neue `.stage-track`/`.stage-segment`-Klassen plus
+  `@keyframes stage-segment-pulse` für den unbestimmten Zustand.
+
+### Entwicklungsprotokoll (Fortsetzung 21)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 29.12.2026 | Neue `OverallStageBar` (Gesamtstatus über alle Stufen eines Scanprofils, ohne erfundene Gesamt-%) + "zuletzt aktiv vor …" aus `heartbeat_at` in `ScansPage.tsx`/`global.css` | tsc+Build grün; Browser-Verifikation im Scratch-Server mit händisch eingefügten `jobs`-Datensätzen: Stufe "hash" (2 von 5 Kacheln gefüllt, 100 % Teilstufe, "zuletzt aktiv vor 3 Min." bei künstlich alter Heartbeat korrekt angezeigt) und Stufe "match" ohne bekannte Gesamtzahl (3 von 5 Kacheln, pulsierende Markierung statt Zahl, Teilstufen-Zeile korrekt ausgeblendet, "zuletzt aktiv vor 2s" bei frischer Heartbeat) | Auf dem echten Server mit dem ~127.000-Dateien-Scan noch nicht live gegengeprüft; kein konfigurierbarer Schwellwert, ab wann "zuletzt aktiv" als Warnung statt neutral angezeigt wird (bewusst zurückhaltend formuliert, da große Einzeldateien das legitim erklären) |

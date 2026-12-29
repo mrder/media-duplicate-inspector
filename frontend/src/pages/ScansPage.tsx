@@ -805,6 +805,52 @@ function stageProgress(progress: JobProgress): StageProgress | null {
   return { percent, processed, total, etaLabel, detail };
 }
 
+/** Gesamtstatus eines Jobs über alle Stufen seines Profils hinweg — im Unterschied
+ * zu `stageProgress` oben (nur die aktuelle Teilstufe) zeigt dies, wie weit der Job
+ * durch die *gesamte* Stufenfolge seines Profils gekommen ist. Keine erfundene
+ * Gesamt-Prozentzahl (dazu müsste man Stufen sehr unterschiedlicher, vorab
+ * unbekannter Kosten gegeneinander gewichten — genau das will AGENTS.md
+ * "keine Vortäuschung" verhindern): stattdessen eine Kachel pro echter Stufe,
+ * ehrlich befüllt. */
+function OverallStageBar({ profile, stage, sp }: { profile: string; stage: string; sp: StageProgress | null }) {
+  const order = PROFILE_STAGE_ORDER[profile]?.filter((s) => s !== "report");
+  if (!order || order.length === 0) return null;
+  const currentIdx = order.indexOf(stage);
+  return (
+    <div className="stage-track" title={order.map((s) => STAGE_LABELS[s] ?? s).join(" → ")}>
+      {order.map((s, idx) => {
+        const isDone = currentIdx !== -1 && idx < currentIdx;
+        const isCurrent = idx === currentIdx;
+        const label = STAGE_LABELS[s] ?? s;
+        if (isDone) {
+          return <div key={s} className="stage-segment is-done" title={`${label} – abgeschlossen`} />;
+        }
+        if (isCurrent) {
+          const known = sp !== null;
+          return (
+            <div
+              key={s}
+              className={`stage-segment is-current${known ? "" : " is-indeterminate"}`}
+              title={known ? `${label} – ${sp!.percent}%` : `${label} – läuft, Fortschritt innerhalb dieser Stufe nicht messbar`}
+            >
+              {known && <div style={{ width: `${sp!.percent}%` }} />}
+            </div>
+          );
+        }
+        return <div key={s} className="stage-segment" title={`${label} – noch nicht begonnen`} />;
+      })}
+    </div>
+  );
+}
+
+function heartbeatAgeLabel(heartbeatAt: string | null): string | null {
+  if (!heartbeatAt) return null;
+  const ageSec = Math.max(0, Math.round((Date.now() - new Date(heartbeatAt).getTime()) / 1000));
+  if (ageSec < 60) return `vor ${ageSec}s`;
+  const ageMin = Math.round(ageSec / 60);
+  return `vor ${ageMin} Min.`;
+}
+
 function JobsList({ jobs, canManage, onChanged }: { jobs: Job[]; canManage: boolean; onChanged: () => void }) {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -839,7 +885,9 @@ function JobsList({ jobs, canManage, onChanged }: { jobs: Job[]; canManage: bool
         </thead>
         <tbody>
           {jobs.map((job) => {
-            const sp = job.state === "running" ? stageProgress(job.progress) : null;
+            const isRunning = job.state === "running";
+            const sp = isRunning ? stageProgress(job.progress) : null;
+            const heartbeat = isRunning ? heartbeatAgeLabel(job.heartbeat_at) : null;
             return (
             <Fragment key={job.id}>
               <tr className="group-row" onClick={() => setExpanded(expanded === job.id ? null : job.id)}>
@@ -877,33 +925,48 @@ function JobsList({ jobs, canManage, onChanged }: { jobs: Job[]; canManage: bool
                   </td>
                 )}
               </tr>
-              {sp && (
+              {isRunning && (
                 <tr onClick={(e) => e.stopPropagation()}>
                   <td colSpan={canManage ? 9 : 8} style={{ paddingTop: 0, paddingBottom: 10 }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                      <span className="faint" style={{ minWidth: 200 }}>
-                        {STAGE_LABELS[job.stage] ?? job.stage}
-                        {sp.detail ? ` – ${sp.detail}` : ""}
-                      </span>
-                      <div className="progress-bar" style={{ flex: "1 1 160px", maxWidth: 240 }}>
-                        <div style={{ width: `${sp.percent}%` }} />
-                      </div>
-                      <span className="faint" style={{ minWidth: 40, textAlign: "right" }}>
-                        {sp.percent}%
-                      </span>
+                      <span className="faint" style={{ minWidth: 110 }}>Gesamtstatus</span>
+                      <OverallStageBar profile={job.profile} stage={job.stage} sp={sp} />
                       <span className="faint">
-                        {sp.processed}/{sp.total}
+                        Stufe {Math.max(1, (PROFILE_STAGE_ORDER[job.profile]?.indexOf(job.stage) ?? 0) + 1)} von{" "}
+                        {(PROFILE_STAGE_ORDER[job.profile]?.length ?? 1) - 1}
                       </span>
-                      {sp.etaLabel && (
-                        <span className="faint">· {sp.etaLabel} für diese Teilstufe</span>
+                      {heartbeat && (
+                        <span className="faint" title="Letzte Rückmeldung des Jobs — bei sehr großen Einzeldateien (Vollhash liest die ganze Datei) kann das länger ohne neue Meldung dauern, ohne dass der Job hängt.">
+                          · zuletzt aktiv {heartbeat}
+                        </span>
                       )}
                     </div>
+                    {sp && (
+                      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 6 }}>
+                        <span className="faint" style={{ minWidth: 110 }}>Teilstufe</span>
+                        <span className="faint" style={{ minWidth: 200 }}>
+                          {STAGE_LABELS[job.stage] ?? job.stage}
+                          {sp.detail ? ` – ${sp.detail}` : ""}
+                        </span>
+                        <div className="progress-bar" style={{ flex: "1 1 160px", maxWidth: 240 }}>
+                          <div style={{ width: `${sp.percent}%` }} />
+                        </div>
+                        <span className="faint" style={{ minWidth: 40, textAlign: "right" }}>
+                          {sp.percent}%
+                        </span>
+                        <span className="faint">
+                          {sp.processed}/{sp.total}
+                        </span>
+                        {sp.etaLabel && (
+                          <span className="faint">· {sp.etaLabel} für diese Teilstufe</span>
+                        )}
+                      </div>
+                    )}
                     {(() => {
                       const upcoming = upcomingStageLabels(job.profile, job.stage);
                       return upcoming.length > 0 ? (
                         <div className="faint" style={{ marginTop: 4 }}>
-                          Danach folgen noch: {upcoming.join(", ")} — Gesamtdauer des Scans kann
-                          dadurch deutlich länger sein als diese Teilstufe allein.
+                          Danach folgen noch: {upcoming.join(", ")}.
                         </div>
                       ) : null;
                     })()}

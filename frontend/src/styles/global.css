@@ -419,6 +419,48 @@ label {
   background: var(--accent);
 }
 
+/* Gesamtstatus-Leiste je Scan-Job (ScansPage.tsx OverallStageBar): eine Kachel pro
+   echter Verarbeitungsstufe des gewählten Profils, nicht eine erfundene
+   Gesamt-Prozentzahl über den ganzen Job (siehe AGENTS.md "keine Vortäuschung") —
+   bereits durchlaufene Stufen sind voll gefüllt, die laufende Stufe zeigt ihren
+   eigenen, echten Anteil (oder pulsiert, wenn für sie keine Gesamtzahl vorab
+   bekannt ist, z. B. Inventar/Gruppierung/Namensabgleich), kommende Stufen bleiben leer. */
+.stage-track {
+  display: flex;
+  gap: 4px;
+  flex: 1 1 260px;
+  max-width: 420px;
+}
+
+.stage-segment {
+  flex: 1 1 0;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--bg);
+  border: 1px solid var(--border-soft);
+  overflow: hidden;
+  position: relative;
+}
+
+.stage-segment.is-done {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.stage-segment.is-current > div {
+  height: 100%;
+  background: var(--accent);
+}
+
+.stage-segment.is-current.is-indeterminate {
+  animation: stage-segment-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes stage-segment-pulse {
+  0%, 100% { background: var(--bg); }
+  50% { background: rgba(53, 212, 208, 0.35); }
+}
+
 .group-row {
   cursor: pointer;
 }
