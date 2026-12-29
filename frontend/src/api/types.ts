@@ -201,7 +201,7 @@ export interface FileEntry {
   size_bytes: number;
   extension: string;
   media_type: "video" | "image" | "audio" | "other";
-  state: "active" | "missing" | "error";
+  state: "active" | "missing" | "error" | "quarantined";
   is_empty: boolean;
   full_hash: string | null;
   partial_hash: string | null;

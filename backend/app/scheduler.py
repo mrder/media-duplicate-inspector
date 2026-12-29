@@ -36,7 +36,15 @@ def check_and_trigger_schedules(now: datetime | None = None) -> int:
     Gibt die Anzahl der tatsächlich gestarteten Jobs zurück (für Tests).
     """
     session_local = get_sessionmaker()
-    now_berlin = (now or datetime.now(timezone.utc)).astimezone(_BERLIN)
+    # Ein einziger Zeitpunkt für die gesamte Prüfung: `last_triggered_at` muss aus
+    # demselben "jetzt" stammen wie `now_berlin`/`today_key` unten, sonst erkennt die
+    # Dedup-Prüfung ("heute bereits ausgelöst?") einen späteren Aufruf mit demselben
+    # `now`-Parameter (Tests) nicht zuverlässig als Duplikat — ein zweiter, hiervon
+    # unabhängiger `datetime.now(timezone.utc)`-Aufruf lag bisher einen echten
+    # Kalendertag hinter dem simulierten `now`, sobald die reale Systemzeit vom in
+    # Tests fest verdrahteten Datum abwich.
+    effective_now = now or datetime.now(timezone.utc)
+    now_berlin = effective_now.astimezone(_BERLIN)
     hhmm = now_berlin.strftime("%H:%M")
     weekday = now_berlin.weekday()  # Montag=0 .. Sonntag=6
     today_key = now_berlin.strftime("%Y-%m-%d")
@@ -54,7 +62,7 @@ def check_and_trigger_schedules(now: datetime | None = None) -> int:
                     continue  # heute bereits ausgelöst (oder übersprungen)
 
             root = db.get(Root, schedule.root_id)
-            now_utc = datetime.now(timezone.utc)
+            now_utc = effective_now.astimezone(timezone.utc)
             if root is None:
                 schedule.last_error = "Root existiert nicht mehr — Zeitplan übersprungen"
                 schedule.last_triggered_at = now_utc

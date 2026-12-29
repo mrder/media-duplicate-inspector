@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, exportUrl } from "../api/client";
 import type {
@@ -455,6 +455,19 @@ function QuarantineAction({ group, onDone }: { group: GroupDetail; onDone: () =>
     queryKey: ["cleanup-status"],
     queryFn: () => api.get<CleanupStatus>("/cleanup/status"),
   });
+
+  // Review kann sich ändern, während eine Vorschau/ein Ergebnis noch angezeigt
+  // wird (z. B. Nutzer speichert eine neue Behaltensauswahl, ohne vorher
+  // "Abbrechen" zu klicken) — eine stehen gebliebene Vorschau könnte dann eine
+  // andere Dateiauswahl zeigen als das, was ein Klick auf "Verschieben"
+  // tatsächlich träfe (der Server wertet beim Ausführen ohnehin den aktuellen
+  // Stand aus, aber die Anzeige darf nicht so tun, als sei sie es noch).
+  useEffect(() => {
+    setPlan(null);
+    setResult(null);
+    setError(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [group.review?.updated_at]);
 
   if (group.type !== "exact_duplicate") return null;
   if (!cleanupStatusQuery.data) return null;

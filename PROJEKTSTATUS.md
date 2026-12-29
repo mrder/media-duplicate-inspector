@@ -834,3 +834,89 @@ Gesamtzahl wäre Rätselraten). Stattdessen:
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
 | 29.12.2026 | Neue `OverallStageBar` (Gesamtstatus über alle Stufen eines Scanprofils, ohne erfundene Gesamt-%) + "zuletzt aktiv vor …" aus `heartbeat_at` in `ScansPage.tsx`/`global.css` | tsc+Build grün; Browser-Verifikation im Scratch-Server mit händisch eingefügten `jobs`-Datensätzen: Stufe "hash" (2 von 5 Kacheln gefüllt, 100 % Teilstufe, "zuletzt aktiv vor 3 Min." bei künstlich alter Heartbeat korrekt angezeigt) und Stufe "match" ohne bekannte Gesamtzahl (3 von 5 Kacheln, pulsierende Markierung statt Zahl, Teilstufen-Zeile korrekt ausgeblendet, "zuletzt aktiv vor 2s" bei frischer Heartbeat) | Auf dem echten Server mit dem ~127.000-Dateien-Scan noch nicht live gegengeprüft; kein konfigurierbarer Schwellwert, ab wann "zuletzt aktiv" als Warnung statt neutral angezeigt wird (bewusst zurückhaltend formuliert, da große Einzeldateien das legitim erklären) |
+
+## Vollaudit vor Produktions-Update (29.–30.12.2026, Nutzerwunsch "kleinstes Detail")
+
+Anlass: Nutzer wollte vor dem nächsten echten Server-Update das gesamte Tool nochmal
+durchgeprüft haben, nicht nur die zuletzt geänderten Stellen. Ergebnisse, der Reihe nach:
+
+**1. Echter Bug, bisher fälschlich als "bekannter Flake" abgetan:** `test_scheduler_triggers_
+due_schedule_and_skips_disabled_root` schlug erneut fehl (zuvor in mehreren früheren
+Testläufen dieser Session als "vorbestehender, unabhängiger Flake" durchgewunken). Ursache in
+`backend/app/scheduler.py::check_and_trigger_schedules`: `now_berlin`/`today_key` (für den
+Duplikat-Check "heute schon ausgelöst?") stammten aus dem übergebenen `now`-Parameter, aber
+`schedule.last_triggered_at` wurde an drei Stellen separat mit der **echten** Systemzeit
+(`datetime.now(timezone.utc)`) gestempelt statt mit demselben `now`. Das fiel in Tests mit
+fest verdrahtetem historischem `now` erst auf, sobald die echte Kalenderzeit (30.12.2026) über
+das Testdatum (28.12.2026) hinauslief — also kein Flake, sondern ein Zeitinkonsistenz-Bug, der
+Monate unbemerkt bleiben konnte. Fix: ein einziges `effective_now` am Funktionsanfang, davon
+sowohl `now_berlin` als auch das bisher separate `now_utc` abgeleitet. `pytest -q` danach wieder
+vollständig grün (202 passed statt zuvor 201 passed + 1 failed).
+**Lehre:** ein wiederholt beobachteter "bekannter, unabhängiger Flake" verdient bei einer
+gezielten Vollprüfung eine erneute, skeptische Untersuchung statt erneuter Abhakung.
+
+**2. Lückenhafte Fehlertoleranz in der Quarantänefunktion:** `execute_quarantine_move`
+(`backend/app/cleanup.py`) committete bisher erst **nach der gesamten Schleife** über alle zu
+verschiebenden Dateien einer Gruppe. Da `shutil.move()` pro Datei aber bereits vorher real
+ausgeführt wird, hätte ein Absturz mitten in der Schleife eine Datei zurückgelassen, die
+physisch bereits verschoben, aber in der DB noch als "aktiv" am alten Pfad geführt wurde — ganz
+ohne `QuarantineEntry` oder Audit-Log-Eintrag, also spurlos "verschwunden". Fix: `db.commit()`
+jetzt direkt nach jeder einzelnen Datei, nicht erst am Ende. Bestehende und neue Tests weiterhin
+grün (`pytest tests/test_cleanup.py tests/test_api_cleanup.py`, volle Suite).
+
+**3. Docker-Build/Startprobe nie automatisiert, obwohl von AGENTS.md Abschnitt 4 verlangt:**
+`.github/workflows/docker-publish.yml` baute und veröffentlichte das Image bisher ohne jede
+Startprobe — ein Image, das baut, aber nicht hochkommt, wäre unbemerkt veröffentlicht worden.
+Auf diesem Entwicklungsrechner ist kein lokales Docker verfügbar, daher Fix direkt in der
+CI-Pipeline: neuer Zwischenschritt baut das Image lokal im Runner (`load: true`, noch nicht
+`push`), startet testweise einen Container ohne echte Mounts, wartet auf den im Dockerfile
+bereits definierten `HEALTHCHECK` (`/api/v1/health`, kein Login nötig) und bricht bei
+Fehlschlag **vor** dem eigentlichen Push-Schritt ab. Der Push selbst verschiebt sich dadurch
+auf einen eigenen, letzten Schritt. YAML-Syntax lokal mit `python -c "import yaml; ..."`
+geprüft; der echte Durchlauf zeigt sich erst beim nächsten Push nach `main` (siehe CI-Lauf).
+
+**4. Drei kleinere Ehrlichkeits-/Vollständigkeitslücken im Frontend, beim Cross-Check aller
+drei Session-Änderungen gefunden:**
+   - `File.state` kennt serverseitig seit der Quarantänefunktion den Wert `"quarantined"`
+     (Migration `b2d4e6f8a1c3`), aber `frontend/src/api/types.ts` listete ihn nicht im
+     TypeScript-Uniontyp, und der Zustand-Filter auf der Dateien-Seite bot keine Option dafür —
+     eine quarantänierte Datei war über die Filter nicht gezielt auffindbar (die Badge-Anzeige
+     selbst war bereits korrekt). Beide Stellen ergänzt, im Scratch-Server mit echter
+     Quarantäne-Vorschau gegengeprüft (neue Option "In Quarantäne" erscheint).
+   - `QuarantineAction` (`MatchesPage.tsx`) behielt eine einmal geladene Vorschau/ein Ergebnis
+     im lokalen State, auch wenn sich die zugrunde liegende Review (Behaltensauswahl) danach
+     änderte — die angezeigte Vorschau hätte dann nicht mehr zu dem gepasst, was ein Klick auf
+     "Jetzt verschieben" tatsächlich träfe (der Server wertet beim Ausführen zwar immer den
+     aktuellen Stand aus, aber die Anzeige darf nicht veraltet wirken). Fix: `useEffect` setzt
+     Vorschau/Ergebnis zurück, sobald sich `review.updated_at` ändert.
+   - Der statische Instanz-Hinweistext auf der Einstellungen-Seite behauptete unbedingt "keine
+     ... Verschiebung" — seit der Quarantäne-Ausnahme nicht mehr uneingeschränkt wahr, sobald
+     ein Server-Betreiber sie aktiviert hat (AGENTS.md: keine Vortäuschung). Fix: ein zweiter
+     Satz erscheint nur, wenn `/cleanup/status` `enabled: true` meldet, und nennt die Ausnahme
+     korrekt (einzeln, nie automatisch, nie löschend).
+   - Alle drei Fixes: `tsc --noEmit` + `npm run build` grün.
+
+**5. Vollständiger Live-Smoke-Test** in einem frischen Scratch-Server (neuer Admin, neue Root,
+echter `exact`-Scan, echte Exakt-Duplikat-Gruppe): alle sechs Seiten (Übersicht, Scans,
+Dateien, Treffer, Berichte, Einstellungen) einzeln im Browser geöffnet und auf Fehler/leere
+Zustände geprüft — keine weiteren Befunde. Review gespeichert, Quarantäne-Vorschau real
+abgerufen (zeigte echten Zielpfad), Bestätigungsdialog mit korrektem Inhalt ausgelöst (Ausführen
+selbst in dieser Browser-Umgebung nicht möglich, da native `confirm()`-Dialoge hier unterdrückt
+werden — der eigentliche Verschiebe-Pfad ist bereits durch die Backend-Testsuite abgedeckt).
+Scratch-Umgebung danach vollständig aufgeräumt (Tab, Server, Vite-Config, `launch.json`-Eintrag,
+Datenverzeichnis).
+
+**6. `mypy` geprüft, bewusst nicht in den Workflow aufgenommen:** `mypy==1.14.0` ist als
+Dev-Abhängigkeit in `pyproject.toml` gelistet, aber nirgends in `PROJEKTSTATUS.md`, `AGENTS.md`
+oder den Roadmap-Dokumenten als Teil des Prüfschritts erwähnt — "Typprüfung" in AGENTS.md
+Abschnitt 4 bezieht sich in der gelebten Praxis auf `tsc` im Frontend. Ein Testlauf
+(`mypy app`) findet 29 vorbestehende Fehler, verteilt über 9 Dateien, keiner davon in den
+dieser Session geänderten Dateien (betrifft u. a. `metadata_extractor.py`, `quality_rules.py`,
+`scanner.py`s Fingerprint-Matching, `comparisons.py`) — bestehende, nicht durch diese Session
+verursachte technische Schuld. Keine blinde Sammelkorrektur vorgenommen (unverhältnismäßig
+riskant ohne vertieften Kontext zu jedem betroffenen Modul); als offener Punkt dokumentiert.
+
+### Entwicklungsprotokoll (Fortsetzung 22)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 30.12.2026 | Vollaudit vor Produktions-Update: echter Scheduler-Zeitbug (nicht der vermutete Flake) behoben, Quarantäne-Commit pro Datei statt am Schleifenende, CI bekommt echte Docker-Startprobe vor dem Push, drei Frontend-Lücken (Zustand-Filter `quarantined`, veraltete Quarantäne-Vorschau, Instanz-Hinweistext) behoben | Volle Backend-Suite 202 passed/4 skipped, ruff clean, tsc+Build clean, Live-Smoke-Test aller 6 Seiten in frischem Scratch-Server | CI-Lauf mit der neuen Docker-Startprobe noch nicht beobachtet (erst beim nächsten Push nach `main`); 29 vorbestehende, nicht session-bezogene mypy-Befunde bewusst nicht behoben; `quarantine_entries` hat keine Indizes auf den drei FK-Spalten (unkritisch bei der erwarteten kleinen Zeilenzahl, aber nicht geprüft unter Last) |

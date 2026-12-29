@@ -44,12 +44,53 @@ jobs:
             type=raw,value=latest
             type=sha,prefix=sha-,format=short
 
-      - name: Image bauen und pushen
+      - name: Image bauen (lokal, noch nicht veröffentlicht)
         uses: docker/build-push-action@v6
         with:
           context: .
           file: docker/Dockerfile
           platforms: linux/amd64
-          push: true
+          load: true
+          push: false
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+      # AGENTS.md Abschnitt 4 verlangt vor jedem Release eine Startprobe,
+      # nicht nur den Build-Erfolg — ein Image, das baut, aber nicht
+      # hochkommt (z. B. kaputte Migration, fehlende Laufzeit-Abhängigkeit),
+      # wurde sonst trotzdem veröffentlicht. Startet hier ohne echte
+      # Quell-/Appdata-Mounts (reiner Boot-Test), wartet auf den bereits im
+      # Image definierten HEALTHCHECK und bricht bei Fehlschlag vor dem
+      # Push-Schritt ab.
+      - name: Container-Startprobe (Boot + Healthcheck)
+        run: |
+          set -eu
+          TAG="$(echo "${{ steps.meta.outputs.tags }}" | head -n1)"
+          echo "Starte Testcontainer aus $TAG ..."
+          CID="$(docker run -d --rm -p 18080:8080 "$TAG")"
+          trap 'docker logs "$CID" || true; docker rm -f "$CID" >/dev/null 2>&1 || true' EXIT
+
+          echo "Warte auf gesunden Healthcheck ..."
+          for i in $(seq 1 30); do
+            STATUS="$(docker inspect -f '{{.State.Health.Status}}' "$CID" 2>/dev/null || echo "starting")"
+            if [ "$STATUS" = "healthy" ]; then
+              echo "Container ist healthy."
+              curl -fsS http://127.0.0.1:18080/api/v1/health
+              exit 0
+            fi
+            if [ "$STATUS" = "unhealthy" ]; then
+              echo "Container wurde unhealthy."
+              exit 1
+            fi
+            sleep 2
+          done
+          echo "Timeout: Container wurde nicht rechtzeitig healthy."
+          exit 1
+
+      - name: Image veröffentlichen
+        run: |
+          set -eu
+          echo "${{ steps.meta.outputs.tags }}" | while read -r TAG; do
+            [ -z "$TAG" ] && continue
+            docker push "$TAG"
+          done

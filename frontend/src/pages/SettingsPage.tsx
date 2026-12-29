@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../api/client";
-import type { AppSettings, MaintenanceRunResult, MaintenanceStatus, TmdbSettings, User } from "../api/types";
+import type { AppSettings, CleanupStatus, MaintenanceRunResult, MaintenanceStatus, TmdbSettings, User } from "../api/types";
 import { ErrorBanner, LoadingState } from "../components/Feedback";
 import { NOTIFY_STORAGE_KEY } from "../components/JobNotificationWatcher";
 import { useAuth } from "../context/AuthContext";
@@ -450,6 +450,10 @@ function MaintenanceSettingsCard() {
 
 export default function SettingsPage() {
   const { user } = useAuth();
+  const cleanupStatusQuery = useQuery({
+    queryKey: ["cleanup-status"],
+    queryFn: () => api.get<CleanupStatus>("/cleanup/status"),
+  });
 
   return (
     <div>
@@ -466,6 +470,13 @@ export default function SettingsPage() {
         <p className="faint">
           Analyse- und Berichtswerkzeug ohne Schreibzugriff auf Quellmedien. Keine automatische Löschung, Umbenennung
           oder Verschiebung — alle Bewertungen sind rein informativ im App-Index.
+          {cleanupStatusQuery.data?.enabled && (
+            <>
+              {" "}Ausnahme auf diesem Server aktiviert: Admins können bestätigte Exakt-Duplikate einzeln, nie
+              automatisch, in ein konfiguriertes Quarantäneverzeichnis <strong>verschieben</strong> (siehe
+              Treffer-Seite) — gelöscht wird dabei nie etwas.
+            </>
+          )}
         </p>
       </div>
 

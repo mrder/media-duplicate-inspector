@@ -185,8 +185,14 @@ def execute_quarantine_move(db: Session, group_id: str, user_id: str) -> list[di
                 ),
             )
         )
+        # Pro Datei sofort committen, nicht erst nach der ganzen Schleife: die
+        # physische Verschiebung ist bereits geschehen (nicht rückgängig zu
+        # machen) - ein Absturz vor einem gesammelten Commit am Ende würde
+        # sonst eine bereits real verschobene Datei ohne jeden DB-Nachweis
+        # (kein quarantined-Status, kein QuarantineEntry, kein Audit-Log)
+        # zurücklassen und sie dadurch effektiv "verschwinden" lassen.
+        db.commit()
         results.append(
             {"file_id": f.id, "relative_path": f.relative_path, "status": "moved", "detail": str(dest)}
         )
-    db.commit()
     return results

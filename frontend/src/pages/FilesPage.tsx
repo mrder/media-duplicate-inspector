@@ -258,6 +258,7 @@ export default function FilesPage() {
             <option value="">Alle</option>
             <option value="active">Aktiv</option>
             <option value="missing">Fehlt</option>
+            <option value="quarantined">In Quarantäne</option>
           </select>
         </div>
       </div>
