@@ -851,9 +851,12 @@ function heartbeatAgeLabel(heartbeatAt: string | null): string | null {
   return `vor ${ageMin} Min.`;
 }
 
+const RESTARTABLE_STATES = ["interrupted", "failed", "completed_with_errors", "canceled"];
+
 function JobsList({ jobs, canManage, onChanged }: { jobs: Job[]; canManage: boolean; onChanged: () => void }) {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [restartError, setRestartError] = useState<string | null>(null);
 
   async function act(job: Job, action: "pause" | "resume" | "cancel") {
     setBusyId(job.id);
@@ -865,10 +868,32 @@ function JobsList({ jobs, canManage, onChanged }: { jobs: Job[]; canManage: bool
     }
   }
 
+  async function restart(job: Job) {
+    setRestartError(null);
+    if (job.roots.length === 0) {
+      setRestartError("Keine der ursprünglichen Wurzeln existiert noch — Scan kann nicht mit denselben Parametern neu gestartet werden.");
+      return;
+    }
+    setBusyId(job.id);
+    try {
+      await api.post("/jobs", { root_ids: job.roots.map((r) => r.root_id), profile: job.profile, ...job.filters });
+      onChanged();
+    } catch (err) {
+      setRestartError(
+        err instanceof ApiError
+          ? String(err.detail)
+          : "Neuer Scan konnte nicht gestartet werden.",
+      );
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   if (jobs.length === 0) return <p className="muted">Noch keine Scan-Jobs ausgeführt.</p>;
 
   return (
     <div className="table-scroll">
+      {restartError && <div className="error-banner">{restartError}</div>}
       <table className="data-table">
         <thead>
           <tr>
@@ -919,6 +944,16 @@ function JobsList({ jobs, canManage, onChanged }: { jobs: Job[]; canManage: bool
                       {["queued", "running", "pausing"].includes(job.state) && (
                         <button className="btn btn-danger btn-small" disabled={busyId === job.id} onClick={() => void act(job, "cancel")}>
                           Abbrechen
+                        </button>
+                      )}
+                      {RESTARTABLE_STATES.includes(job.state) && (
+                        <button
+                          className="btn btn-secondary btn-small"
+                          disabled={busyId === job.id}
+                          title="Startet einen neuen Scan mit denselben Wurzeln, demselben Profil und denselben Filtern. Bereits verarbeitete Dateien werden dabei übersprungen, nicht erneut gelesen."
+                          onClick={() => void restart(job)}
+                        >
+                          {busyId === job.id ? "Startet…" : "Erneut starten"}
                         </button>
                       )}
                     </div>

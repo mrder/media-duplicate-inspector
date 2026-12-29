@@ -971,3 +971,34 @@ Import-Fehler ohne Codeänderung). Je Datei:
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
 | 30.12.2026 | Alle 29 vorbestehenden mypy-Befunde behoben (Stub-Pakete, Sentinel-Verengung, toter Code in `exports.py` entfernt, Variablen-Wiederverwendung in `scanner.py` aufgelöst, nullable DB-Spalten an der Verwendungsstelle explizit verengt); `mypy app` jetzt fester Teil von AGENTS.md Abschnitt 4 | `mypy app` clean (0 Befunde), volle Backend-Suite weiterhin 202 passed/4 skipped, ruff clean | Kein neuer offener Punkt — die vorher dokumentierte mypy-Schuld ist abgearbeitet |
+
+## "Erneut starten" für unterbrochene/fehlgeschlagene Jobs (30.12.2026, Nutzerrückmeldung "keine Fortsetzen-Taste")
+
+Anlass: Nutzer hatte nach einem Server-Neustart mitten im Scan (echter ~127.000-Dateien-Scan,
+durch das Update unterbrochen) im Jobverlauf keine Möglichkeit, weiterzumachen — nur Status
+"Unterbrochen" ohne jede Aktion in der Spalte. Ein echtes "Fortsetzen" des exakt selben,
+unterbrochenen Jobs ist technisch nicht möglich (der Worker-Prozess/-Thread ist mit dem
+Container-Neustart weg, siehe `recover_interrupted_jobs()`), aber ein **neuer** Scan mit
+denselben Parametern ist dank der bereits bestehenden Idempotenz (siehe Hash-/Metadaten-Stufen)
+genauso gut: bereits verarbeitete Dateien werden übersprungen, nicht erneut gelesen.
+
+- `frontend/src/pages/ScansPage.tsx`: neuer Button "Erneut starten" für Jobs in den Zuständen
+  `interrupted`, `failed`, `completed_with_errors`, `canceled` — liest `job.profile`,
+  `job.roots[].root_id` und `job.filters` (alles bereits über `JobOut`/`GET /jobs` verfügbar)
+  und ruft damit denselben `POST /jobs`-Endpunkt auf, den auch das normale "Scan starten"-Formular
+  nutzt. Tooltip erklärt explizit, dass bereits verarbeitete Dateien übersprungen werden statt
+  neu gelesen zu werden. Eigene Fehleranzeige, falls die ursprüngliche(n) Root(s) inzwischen
+  entfernt wurden (dann `job.roots` leer — vorab geprüft, kein Server-Roundtrip mit leerer
+  Root-Liste) oder deaktiviert sind (Server liefert in dem Fall bereits eine klare 409-Meldung).
+- Keine Backend-Änderung nötig — alle benötigten Daten waren bereits über die bestehende API
+  erreichbar, nur im Frontend bisher nicht zu einem Button zusammengeführt.
+- Verifiziert in frischem Scratch-Server (`mdi_e18`): synthetischer `interrupted`-Job-Datensatz
+  (126688 entdeckt, Stufe "Gruppierung", passend zum vom Nutzer gezeigten Screenshot) direkt per
+  SQLite eingefügt, Button erscheint, Klick startet sofort einen neuen, erfolgreich
+  durchlaufenden Job mit identischer Root/Profil — der unterbrochene Job bleibt unverändert in
+  der Historie stehen (kein Datenverlust, rein additiv). tsc+Build clean.
+
+### Entwicklungsprotokoll (Fortsetzung 24)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 30.12.2026 | Neuer Button "Erneut starten" im Jobverlauf für `interrupted`/`failed`/`completed_with_errors`/`canceled`-Jobs — startet einen neuen Scan mit denselben Wurzeln/Profil/Filtern, keine Backend-Änderung nötig | tsc+Build clean, Browser-Verifikation im Scratch-Server mit synthetischem `interrupted`-Job (passend zum Nutzer-Screenshot): Button erscheint, neuer Job startet und läuft erfolgreich durch | Kein echtes "Fortsetzen" des exakt selben Jobs (technisch nicht möglich nach Prozess-Neustart) — nur ein neuer, aber dank Idempotenz nahezu gleich schneller Job; nicht an einem echten ~127.000-Dateien-Scan gegengeprüft |
