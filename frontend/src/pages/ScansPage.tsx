@@ -742,6 +742,31 @@ const STAGE_LABELS: Record<string, string> = {
   report: "Abschluss",
 };
 
+/** Stufenreihenfolge je Profil (siehe backend/app/scanner.py run_job_sync), nur für
+ * die "danach folgen noch…"-Anzeige unten — rein informativ, keine Steuerlogik. */
+const PROFILE_STAGE_ORDER: Record<string, string[]> = {
+  exact: ["discover", "hash", "match", "metadata", "name_match", "report"],
+  name_only: ["discover", "metadata", "name_match", "report"],
+  fingerprint: ["discover", "metadata", "fingerprint", "fingerprint_match", "report"],
+  inventory: ["discover", "report"],
+};
+
+/** Welche Stufen nach der aktuellen noch folgen (ohne den abschließenden "report"-
+ * Eintrag, der keine eigene Arbeit darstellt) — damit die Restzeit einer einzelnen
+ * Stufe nicht als Restzeit des gesamten Scans missverstanden wird (Nutzerrückmeldung
+ * 29.12.2026: "die angabe kommt nicht hin", "wird immer länger" bei mehrstufigen
+ * Scans mit vielen Dateien). */
+function upcomingStageLabels(profile: string, currentStage: string): string[] {
+  const order = PROFILE_STAGE_ORDER[profile];
+  if (!order) return [];
+  const idx = order.indexOf(currentStage);
+  if (idx === -1) return [];
+  return order
+    .slice(idx + 1)
+    .filter((s) => s !== "report")
+    .map((s) => STAGE_LABELS[s] ?? s);
+}
+
 function formatDurationApprox(totalSeconds: number): string {
   if (totalSeconds < 60) return "< 1 Min.";
   const totalMinutes = Math.round(totalSeconds / 60);
@@ -869,8 +894,19 @@ function JobsList({ jobs, canManage, onChanged }: { jobs: Job[]; canManage: bool
                       <span className="faint">
                         {sp.processed}/{sp.total}
                       </span>
-                      {sp.etaLabel && <span className="faint">· {sp.etaLabel} verbleibend</span>}
+                      {sp.etaLabel && (
+                        <span className="faint">· {sp.etaLabel} für diese Teilstufe</span>
+                      )}
                     </div>
+                    {(() => {
+                      const upcoming = upcomingStageLabels(job.profile, job.stage);
+                      return upcoming.length > 0 ? (
+                        <div className="faint" style={{ marginTop: 4 }}>
+                          Danach folgen noch: {upcoming.join(", ")} — Gesamtdauer des Scans kann
+                          dadurch deutlich länger sein als diese Teilstufe allein.
+                        </div>
+                      ) : null;
+                    })()}
                   </td>
                 </tr>
               )}

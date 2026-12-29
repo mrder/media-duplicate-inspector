@@ -774,3 +774,33 @@ dafür erst weit nach unten scrollen, da die Komponente bislang nur eine normale
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
 | 29.12.2026 | Fix: `CompareMatrix.tsx` als echtes Overlay/Popup (fixed+Backdrop+zentriert+Escape/Klick-außerhalb-zum-Schließen) statt normalem Seiteninhalt | tsc+Build grün; Browser-E2E (Scratch-Server: Öffnen aus Treffer-Seite zeigt Matrix sofort als zentriertes Overlay ohne Scrollen, Escape schließt sauber zurück zur Treffer-Seite) | Keine automatisierten Frontend-Tests für dieses Projekt vorhanden (nur tsc+Build als Verifikation, wie bei allen bisherigen Frontend-Änderungen) |
+
+## Fix: Restzeit-Anzeige bei Scans missverständlich (29.12.2026, Nutzerrückmeldung live am echten Server)
+
+Anlass: Nutzer beobachtete bei einem laufenden "Exakte Duplikate"-Scan über ~127.000 Dateien
+die Anzeige "Teilhash (Größenkandidaten) 33 % 5/15 · ca. 3 Min. verbleibend" und meldete, das
+komme nicht hin (letzter vergleichbarer Scan dauerte ~7 Std.) und die Angabe werde beim
+Zusehen "immer länger".
+
+Ursachenanalyse (`backend/app/scanner.py`): Die Restzeit-Schätzung war technisch korrekt,
+aber nur für die aktuelle, oft sehr kleine Teilstufe gerechnet — "Teilhash" zählt ausschließlich
+Dateien, die eine Byte-Größe mit mindestens einer anderen Datei teilen (hier 15 von 127.000),
+nicht den gesamten Scan. Direkt danach folgen "Vollhash" (echter Bytevergleich, viel teurer
+pro Datei), "Gruppierung", "Technische Metadaten" (ffprobe/Pillow über *alle* Dateien — bei
+dieser Datenmenge vermutlich der eigentliche Zeitfresser) und "Namensabgleich" — keine davon
+in der "3 Min."-Angabe enthalten. Das ist kein Rechenfehler, sondern ein reines
+Anzeige-/Kommunikationsproblem: "X Min. verbleibend" wurde ohne Einschränkung dargestellt und
+liest sich wie die Restzeit des *gesamten* Scans.
+
+- `frontend/src/pages/ScansPage.tsx`: Label umformuliert zu "… für diese Teilstufe" statt
+  nur "… verbleibend"; neue, rein informative Zeile "Danach folgen noch: …" mit den laut
+  Profil (`PROFILE_STAGE_ORDER`, aus `backend/app/scanner.py run_job_sync` abgeleitet) noch
+  ausstehenden Stufen, solange nach der aktuellen Stufe noch etwas außer "Abschluss" kommt.
+  Kein Versuch einer Gesamt-Scan-ETA (laut AGENTS.md "keine Vortäuschung" bewusst weiterhin
+  unterlassen — bei so unterschiedlichen Datei-/Stufenkosten wäre eine einzelne Zahl über den
+  ganzen Job selbst irreführend).
+
+### Entwicklungsprotokoll (Fortsetzung 20)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 29.12.2026 | Fix: Restzeit-Label in `ScansPage.tsx` klargestellt ("… für diese Teilstufe") + neue Zeile "Danach folgen noch: …" mit den laut Scanprofil noch ausstehenden Stufen | tsc+Build grün; Browser-Verifikation im Scratch-Server mit händisch eingefügtem `jobs`-Datensatz (Stufe "hash": zeigt Hinweis mit den drei Folgestufen; Stufe "name_match": Hinweis korrekt ausgeblendet, da danach nur noch "Abschluss" kommt) | Keine automatisierte Gesamt-Scan-Restzeit — weiterhin bewusst nicht umgesetzt; auf dem echten Server mit den ~127.000 Dateien noch nicht erneut live beobachtet |
