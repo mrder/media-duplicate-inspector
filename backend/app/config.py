@@ -19,7 +19,7 @@ from typing import Any
 try:
     import yaml
 except ImportError:  # pragma: no cover - PyYAML ist eine Pflichtabhängigkeit
-    yaml = None
+    yaml = None  # type: ignore[assignment]
 
 
 def _env_bool(name: str, default: bool) -> bool:

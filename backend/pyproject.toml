@@ -24,6 +24,8 @@ dev = [
   "httpx==0.28.1",
   "ruff==0.8.4",
   "mypy==1.14.0",
+  "types-PyYAML==6.0.12.20261229",
+  "types-passlib==1.7.7.20260211",
 ]
 
 [build-system]
@@ -36,3 +38,8 @@ include = ["app*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+
+[tool.mypy]
+python_version = "3.12"
+warn_unused_ignores = true
+warn_redundant_casts = true

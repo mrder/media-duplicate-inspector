@@ -920,3 +920,54 @@ riskant ohne vertieften Kontext zu jedem betroffenen Modul); als offener Punkt d
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
 | 30.12.2026 | Vollaudit vor Produktions-Update: echter Scheduler-Zeitbug (nicht der vermutete Flake) behoben, Quarantäne-Commit pro Datei statt am Schleifenende, CI bekommt echte Docker-Startprobe vor dem Push, drei Frontend-Lücken (Zustand-Filter `quarantined`, veraltete Quarantäne-Vorschau, Instanz-Hinweistext) behoben | Volle Backend-Suite 202 passed/4 skipped, ruff clean, tsc+Build clean, Live-Smoke-Test aller 6 Seiten in frischem Scratch-Server | CI-Lauf mit der neuen Docker-Startprobe noch nicht beobachtet (erst beim nächsten Push nach `main`); 29 vorbestehende, nicht session-bezogene mypy-Befunde bewusst nicht behoben; `quarantine_entries` hat keine Indizes auf den drei FK-Spalten (unkritisch bei der erwarteten kleinen Zeilenzahl, aber nicht geprüft unter Last) |
+
+## mypy-Befunde behoben, Typprüfung fest im Arbeitsablauf (30.12.2026, Nutzerwunsch "mypy zuerst")
+
+Direkte Fortsetzung des Vollaudits: alle 29 vorbestehenden `mypy`-Befunde beseitigt, nicht nur
+pauschal unterdrückt. Stub-Pakete `types-PyYAML`/`types-passlib` ergänzt (behebt zwei
+Import-Fehler ohne Codeänderung). Je Datei:
+
+- `config.py`: defensiver `yaml = None`-Fallback bei fehlendem PyYAML bekommt einen gezielten
+  `# type: ignore[assignment]` (Import ist Pflichtabhängigkeit, der Fallback bleibt als
+  Verteidigung gegen eine kaputte Installation bestehen).
+- `serializers.py`: `file_to_out`s Sentinel-Default-Pattern (`media: Media | None | object`)
+  wird jetzt vor der Verwendung sauber auf `Media | None` verengt (`resolved_media`), statt sich
+  implizit auf eine vom Typchecker nicht nachvollziehbare Erzählung zu verlassen.
+- `routers/exports.py`: eine komplette Funktion `_rows` war **zweimal** buchstabengleich
+  definiert (Zeile 30 und 116) — die erste Fassung war seit jeher toter, nie erreichter Code
+  (Python behält nur die letzte Definition). Entfernt, Verhalten unverändert.
+- `routers/comparisons.py`: eine Schleifenvariable `m` wurde für zwei verschiedene Typen
+  wiederverwendet (`MatchRecord` aus der äußeren Schleife, `MatchRecord | None` aus einem
+  `dict.get()` danach) — auf `matched` umbenannt.
+- `quality_rules.py`: `_common_kind` nutzt jetzt `cast(Kind, ...)` statt eines zu pauschalen
+  `# type: ignore`; `evaluate_profile` kehrt bei fehlendem gemeinsamen Medientyp früh zurück,
+  statt mit einem potenziell `None`-wertigen Schlüssel weiterzurechnen (Ergebnis identisch,
+  vorher ergab sich für diesen Fall ohnehin eine leere Kriterienliste).
+- `thumbnails.py` + `metadata_extractor.py`: `ImageOps.exif_transpose()` kann laut Stub `None`
+  liefern (in der Praxis nur bei `in_place=True`, was hier nie gesetzt wird) — Rückfall auf das
+  Ausgangsbild ergänzt, falls doch. `metadata_extractor.py` zusätzlich: fünf Stellen, an denen ein
+  `dict.get(...)`-Ergebnis zweimal ausgewertet wurde (einmal in `isinstance()`, einmal als Wert)
+  verengten den Typ nicht wie beabsichtigt — jetzt über eine Zwischenvariable sauber verengt;
+  `_int_or_none` nimmt jetzt bewusst `Any` statt `object` entgegen (seine ganze Aufgabe ist die
+  sichere Konvertierung beliebiger, nicht vertrauenswürdiger ffprobe-Werte).
+- `scanner.py` (Fingerprint-Matching, Bild/Video/Audio): eine einzige Variable `result` wurde
+  nacheinander mit drei unvereinbaren Typen belegt (`ImageMatchResult`/`VideoMatchResult`/
+  `AudioMatchResult`) — zur Laufzeit unproblematisch (sequenzielle Blöcke), aber dadurch verdeckte
+  der Typchecker einen echten Tippfehler: `result.conflicts` im Audio-Block griff nur zufällig,
+  weil zur Laufzeit dort tatsächlich ein `AudioMatchResult` vorlag; `ImageMatchResult` und
+  `VideoMatchResult` haben dieses Feld gar nicht. Auf drei eigene Namen aufgeteilt
+  (`image_result`/`video_result`/`audio_result`). Dazu mehrere Stellen, an denen die Spalten
+  `phash_hex`/`chroma_raw_json`/`chroma_duration_s` (alle nullable) bereits vorher gefiltert, aber
+  nach Zwischenspeicherung in Dicts/Listen nicht mehr als garantiert nicht-`None` erkennbar
+  waren — mit `assert`/`cast` an der jeweiligen Verwendungsstelle explizit gemacht.
+- `pyproject.toml`: neue `[tool.mypy]`-Sektion (bisher keine vorhanden), `AGENTS.md` Abschnitt 4
+  nennt jetzt ausdrücklich `mypy app` (Backend) neben `tsc --noEmit` (Frontend) als Typprüfung,
+  damit das nicht wieder unbemerkt zu Schulden wird wie bei diesem Audit festgestellt.
+
+**Keine Verhaltensänderung in allen Fällen** — volle Backend-Suite weiterhin 202 passed/4 skipped,
+`ruff check` weiterhin clean, `mypy app` jetzt `Success: no issues found in 44 source files`.
+
+### Entwicklungsprotokoll (Fortsetzung 23)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 30.12.2026 | Alle 29 vorbestehenden mypy-Befunde behoben (Stub-Pakete, Sentinel-Verengung, toter Code in `exports.py` entfernt, Variablen-Wiederverwendung in `scanner.py` aufgelöst, nullable DB-Spalten an der Verwendungsstelle explizit verengt); `mypy app` jetzt fester Teil von AGENTS.md Abschnitt 4 | `mypy app` clean (0 Befunde), volle Backend-Suite weiterhin 202 passed/4 skipped, ruff clean | Kein neuer offener Punkt — die vorher dokumentierte mypy-Schuld ist abgearbeitet |

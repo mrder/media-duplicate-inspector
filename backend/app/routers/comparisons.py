@@ -93,14 +93,14 @@ def create_comparison(
         match_evaluated_at = None
         match_stale = False
         if not is_ref:
-            m = match_by_other.get(file_id)
-            if m is not None:
-                evidence = json.loads(m.evidence_json or "[]")
-                match_category = m.category
-                match_conflicts = json.loads(m.conflicts_json or "[]")
-                match_evaluated_at = m.evaluated_at
-                match_stale = m.stale
-                if m.stale:
+            matched = match_by_other.get(file_id)
+            if matched is not None:
+                evidence = json.loads(matched.evidence_json or "[]")
+                match_category = matched.category
+                match_conflicts = json.loads(matched.conflicts_json or "[]")
+                match_evaluated_at = matched.evaluated_at
+                match_stale = matched.stale
+                if matched.stale:
                     stale = True
             else:
                 evidence = [{"type": "direct_pair", "relation": "unknown", "reason": "kein Treffer zur Referenz indiziert"}]

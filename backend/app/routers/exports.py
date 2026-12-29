@@ -27,43 +27,6 @@ def _csv_safe(value: object) -> str:
     return text
 
 
-def _rows(db: Session, review_status: str | None, group_type: str | None):
-    root_labels = {r.id: r.label for r in db.query(Root).all()}
-    q = db.query(Group)
-    if group_type:
-        q = q.filter(Group.type == group_type)
-    for group in q.all():
-        review = (
-            db.query(Review)
-            .filter(Review.target_type == "group", Review.target_id == group.id)
-            .first()
-        )
-        status = review.status if review else "open"
-        if review_status and status != review_status:
-            continue
-        members = db.query(GroupMember).filter(GroupMember.group_id == group.id).all()
-        for member in members:
-            f = db.get(File, member.file_id)
-            if f is None:
-                continue
-            yield {
-                "group_id": group.id,
-                "group_type": group.type,
-                "review_status": status,
-                "file_id": f.id,
-                "root": root_labels.get(f.root_id, "?"),
-                "relative_path": f.relative_path,
-                "size_bytes": f.size_bytes,
-                "media_type": f.media_type,
-                "extension": f.extension,
-                "full_hash": f.full_hash or "",
-                "is_empty": f.is_empty,
-                "state": f.state,
-                "first_seen_at": f.first_seen_at.isoformat(),
-                "last_seen_at": f.last_seen_at.isoformat(),
-            }
-
-
 def _evidence_summary(evidence_json: str) -> str:
     try:
         items = json.loads(evidence_json or "[]")

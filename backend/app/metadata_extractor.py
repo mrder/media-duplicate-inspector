@@ -14,6 +14,7 @@ import os
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from PIL import ExifTags, Image, ImageOps, UnidentifiedImageError
 
@@ -73,7 +74,7 @@ def _rational(value: str | None) -> tuple[int | None, int | None]:
     return num, den
 
 
-def _int_or_none(value: object) -> int | None:
+def _int_or_none(value: Any) -> int | None:
     try:
         if value is None:
             return None
@@ -120,8 +121,10 @@ def extract_video_audio(path: Path, timeout_s: int, max_output_bytes: int) -> Me
     if not isinstance(data, dict):
         return _error("unsupported", "ffprobe", "ffprobe-JSON hat unerwartete Form")
 
-    fmt = data.get("format") if isinstance(data.get("format"), dict) else {}
-    streams = data.get("streams") if isinstance(data.get("streams"), list) else []
+    raw_fmt = data.get("format")
+    fmt = raw_fmt if isinstance(raw_fmt, dict) else {}
+    raw_streams = data.get("streams")
+    streams = raw_streams if isinstance(raw_streams, list) else []
 
     video_stream = None
     audio_streams: list[dict] = []
@@ -130,7 +133,8 @@ def extract_video_audio(path: Path, timeout_s: int, max_output_bytes: int) -> Me
         if not isinstance(s, dict):
             continue
         codec_type = s.get("codec_type")
-        disposition = s.get("disposition") if isinstance(s.get("disposition"), dict) else {}
+        raw_disposition = s.get("disposition")
+        disposition = raw_disposition if isinstance(raw_disposition, dict) else {}
         if codec_type == "video" and not disposition.get("attached_pic"):
             if video_stream is None:
                 video_stream = s
@@ -150,14 +154,16 @@ def extract_video_audio(path: Path, timeout_s: int, max_output_bytes: int) -> Me
 
     audio_languages = []
     for a in audio_streams:
-        tags = a.get("tags") if isinstance(a.get("tags"), dict) else {}
+        raw_tags = a.get("tags")
+        tags = raw_tags if isinstance(raw_tags, dict) else {}
         lang = tags.get("language")
         if lang and lang not in audio_languages:
             audio_languages.append(lang)
     subtitle_languages = []
     for sub in subtitle_streams:
-        tags = sub.get("tags") if isinstance(sub.get("tags"), dict) else {}
-        lang = tags.get("language")
+        raw_sub_tags = sub.get("tags")
+        sub_tags = raw_sub_tags if isinstance(raw_sub_tags, dict) else {}
+        lang = sub_tags.get("language")
         if lang and lang not in subtitle_languages:
             subtitle_languages.append(lang)
 
@@ -251,7 +257,8 @@ def extract_image(path: Path, max_pixels: int) -> MediaResult:
                 except Exception:  # noqa: BLE001 - EXIF-Parsing ist untrusted, nie fatal
                     exif_taken_at = None
 
-                oriented = ImageOps.exif_transpose(img)
+                transposed = ImageOps.exif_transpose(img)
+                oriented = transposed if transposed is not None else img
                 width, height = oriented.size
         except Image.DecompressionBombError as exc:
             return _error("unsupported", "pillow", f"Bild zu groß (Limit {max_pixels} Pixel): {exc}")

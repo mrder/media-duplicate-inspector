@@ -169,6 +169,7 @@ def file_to_out(
         label = root.label if root else "?"
     if media is _UNSET:
         media = db.query(Media).filter(Media.file_id == f.id).first()
+    resolved_media = media if isinstance(media, Media) else None
     return FileOut(
         id=f.id,
         root_id=f.root_id,
@@ -185,7 +186,7 @@ def file_to_out(
         first_seen_at=f.first_seen_at,
         last_seen_at=f.last_seen_at,
         last_indexed_at=f.last_indexed_at,
-        media=_media_to_out(media) if media is not None else None,
+        media=_media_to_out(resolved_media) if resolved_media is not None else None,
     )
 
 

@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import Any, Callable, Literal
+from typing import Any, Callable, Literal, cast
 
 from app.models import Media
 
@@ -255,7 +255,7 @@ def list_profiles() -> list[QualityProfile]:
 def _common_kind(entries: list[QualityEntry]) -> Kind | None:
     kinds = {e.media.kind for e in entries if e.media is not None}
     if len(kinds) == 1:
-        return next(iter(kinds))  # type: ignore[return-value]
+        return cast(Kind, next(iter(kinds)))
     return None
 
 
@@ -359,7 +359,9 @@ def evaluate_profile(profile_id: str, entries: list[QualityEntry]) -> list[list[
     results: list[list[CriterionResult]] = [[] for _ in entries]
 
     kind = _common_kind(entries)
-    criteria = CRITERIA.get(kind, []) if kind else []
+    if kind is None:
+        return results
+    criteria = CRITERIA.get(kind, [])
 
     for criterion in criteria:
         values = [criterion.extractor(e) for e in entries]

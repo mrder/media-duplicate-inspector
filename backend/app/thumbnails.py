@@ -32,7 +32,8 @@ def render_image_thumbnail(path: Path, max_pixels: int, max_dim: int = THUMBNAIL
         try:
             with Image.open(path) as img:
                 img.load()
-                oriented = ImageOps.exif_transpose(img).convert("RGB")
+                transposed = ImageOps.exif_transpose(img)
+                oriented = (transposed if transposed is not None else img).convert("RGB")
         except Image.DecompressionBombError as exc:
             raise ThumbnailError(f"Bild zu groß (Limit {max_pixels} Pixel): {exc}") from exc
         except UnidentifiedImageError as exc:

@@ -17,6 +17,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import cast
 
 from sqlalchemy import func, tuple_
 from sqlalchemy.orm import Session
@@ -825,14 +826,17 @@ def _match_fingerprints(session_local, job_id: str) -> None:
                     seen_image_pairs.add(pair_key)
                     if not _allow(fa.id, fb.id):
                         continue
-                    result = evaluate_image_pair(
+                    # phash_hex ist hier nie None: image_buckets enthält nur Einträge,
+                    # die oben mit "if not fp.phash_hex: continue" gefiltert wurden.
+                    assert fpa.phash_hex is not None and fpb.phash_hex is not None
+                    image_result = evaluate_image_pair(
                         fpa.phash_hex, fpb.phash_hex, min_score=scan.fingerprint_image_min_score
                     )
-                    if result is None:
+                    if image_result is None:
                         continue
                     _record(
-                        "image_phash", fa.id, fb.id, result.category,
-                        _fingerprint_evidence("image", result), [],
+                        "image_phash", fa.id, fb.id, image_result.category,
+                        _fingerprint_evidence("image", image_result), [],
                         _fingerprint_pair_signature(fpa, fpb),
                     )
         db.commit()
@@ -864,53 +868,57 @@ def _match_fingerprints(session_local, job_id: str) -> None:
             a_id, b_id = tuple(pair_key)
             if not _allow(a_id, b_id):
                 continue
-            result = evaluate_video_pair(
+            video_result = evaluate_video_pair(
                 video_frames[a_id], video_frames[b_id],
                 min_score=scan.fingerprint_video_min_score,
                 min_matched_frames=scan.fingerprint_video_min_matched_frames,
             )
-            if result is None:
+            if video_result is None:
                 continue
             _record(
-                "video_phash", a_id, b_id, result.category,
-                _fingerprint_evidence("video", result), [],
+                "video_phash", a_id, b_id, video_result.category,
+                _fingerprint_evidence("video", video_result), [],
                 _fingerprint_pair_signature(video_fp_by_id[a_id], video_fp_by_id[b_id]),
             )
         db.commit()
 
         # Audio: nach Dauer sortiertes Sliding-Window statt diskreter Buckets
         # (vermeidet Doppelzählung an Bucket-Grenzen, gleiches Toleranzfenster).
+        # chroma_raw_json/chroma_duration_s sind hier nie None: der Filter unten
+        # garantiert das zur Laufzeit, auch wenn die Spalten allgemein nullable sind.
         audio_items = sorted(
             (
                 (f, fp)
                 for f, fp in by_kind["audio"]
                 if fp.chroma_raw_json and fp.chroma_duration_s is not None
             ),
-            key=lambda pair: pair[1].chroma_duration_s,
+            key=lambda pair: cast(float, pair[1].chroma_duration_s),
         )
         duration_window_s = 4.0
         for i in range(len(audio_items)):
             if pair_count >= max_pairs:
                 break
             fa, fpa = audio_items[i]
+            assert fpa.chroma_raw_json is not None and fpa.chroma_duration_s is not None
             for j in range(i + 1, len(audio_items)):
                 if pair_count >= max_pairs:
                     break
                 fb, fpb = audio_items[j]
+                assert fpb.chroma_raw_json is not None and fpb.chroma_duration_s is not None
                 if fpb.chroma_duration_s - fpa.chroma_duration_s > duration_window_s:
                     break
                 if not _allow(fa.id, fb.id):
                     continue
-                result = evaluate_audio_pair(
+                audio_result = evaluate_audio_pair(
                     json.loads(fpa.chroma_raw_json), fpa.chroma_duration_s,
                     json.loads(fpb.chroma_raw_json), fpb.chroma_duration_s,
                     min_score=scan.fingerprint_audio_min_score,
                 )
-                if result is None:
+                if audio_result is None:
                     continue
                 _record(
-                    "audio_chromaprint", fa.id, fb.id, result.category,
-                    _fingerprint_evidence("audio", result), result.conflicts,
+                    "audio_chromaprint", fa.id, fb.id, audio_result.category,
+                    _fingerprint_evidence("audio", audio_result), audio_result.conflicts,
                     _fingerprint_pair_signature(fpa, fpb),
                 )
         db.commit()

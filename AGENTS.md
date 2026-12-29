@@ -31,6 +31,6 @@ Vorschlag: Python 3.12+, FastAPI, SQLAlchemy 2, Alembic, SQLite im WAL-Modus (lo
 1. Bestand und offene Annahmen im Projektstatus festhalten.
 2. Nächste Phase aus docs/06 auswählen; für Änderungen einen kleinen Plan mit Akzeptanztests erstellen.
 3. Funktionalität, Tests und Dokumentation gemeinsam implementieren. Keine unerwähnten Mock-Screens als fertige Funktion verkaufen.
-4. Lint, Typprüfung, Unit-Tests, Integrations- und UI-Tests ausführen; Docker-Build und Startprobe vor Release. Wenn Umgebung etwas nicht erlaubt: ausdrücklich als ungetestet markieren.
+4. Lint (`ruff check`), Typprüfung (`mypy app` im Backend, `tsc --noEmit` im Frontend), Unit-Tests, Integrations- und UI-Tests ausführen; Docker-Build und Startprobe vor Release. Wenn Umgebung etwas nicht erlaubt: ausdrücklich als ungetestet markieren.
 5. PROJEKTSTATUS.md, README und API-Contract entsprechend aktualisieren. Kein Feature als fertig markieren, das nur geplant oder nicht getestet ist.
 6. Keine echten Unraid-Änderungen ohne ausdrückliche Nutzeranweisung. Nicht selbstständig neue Netzwerkdienste, Portfreigaben, SSH oder Secrets konfigurieren.
