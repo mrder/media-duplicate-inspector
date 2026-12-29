@@ -15,6 +15,7 @@ from app.path_safety import (
     iter_dir_safe,
     resolve_root_path,
     validate_relative_browse_path,
+    validate_root_cleanup_mount,
     validate_root_is_usable,
 )
 from app.schemas import (
@@ -254,6 +255,59 @@ def validate_root(
     root.last_validated_at = datetime.now(timezone.utc)
     if val_status == "error" and root.enabled:
         root.enabled = False
+    db.commit()
+    db.refresh(root)
+    return root_to_out(root)
+
+
+@router.post("/{root_id}/cleanup-enable", response_model=RootOut)
+def enable_root_cleanup(
+    root_id: str, db: Session = Depends(get_db), _admin: User = Depends(require_admin)
+) -> RootOut:
+    """Pro-Root-Schalter der Aufräumfunktion (siehe AGENTS.md Abschnitt 2,
+    "Eng gefasste Ausnahme"). Erlaubt nur, wenn der Mount dieser Root JETZT
+    bestätigt beschreibbar ist — ein unbestätigter oder read-only Mount wird
+    abgelehnt, fail-closed, damit hier nie versehentlich ein read-only
+    Quell-Mount als "aufräumbar" markiert werden kann."""
+    root = db.get(Root, root_id)
+    if root is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Root nicht gefunden")
+    if get_settings().quarantine_dir is None:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail="Aufräumfunktion ist deaktiviert (MDI_QUARANTINE_DIR ist nicht gesetzt)",
+        )
+    _resolved, mount_status, mount_detail = validate_root_cleanup_mount(root.container_path)
+    if mount_status != "ok":
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=mount_detail)
+    root.cleanup_enabled = True
+    db.add(
+        AuditLogEntry(
+            user_id=_admin.id,
+            action="root_cleanup_enabled",
+            detail_json=json.dumps({"root_id": root.id, "label": root.label}),
+        )
+    )
+    db.commit()
+    db.refresh(root)
+    return root_to_out(root)
+
+
+@router.post("/{root_id}/cleanup-disable", response_model=RootOut)
+def disable_root_cleanup(
+    root_id: str, db: Session = Depends(get_db), _admin: User = Depends(require_admin)
+) -> RootOut:
+    root = db.get(Root, root_id)
+    if root is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Root nicht gefunden")
+    root.cleanup_enabled = False
+    db.add(
+        AuditLogEntry(
+            user_id=_admin.id,
+            action="root_cleanup_disabled",
+            detail_json=json.dumps({"root_id": root.id, "label": root.label}),
+        )
+    )
     db.commit()
     db.refresh(root)
     return root_to_out(root)

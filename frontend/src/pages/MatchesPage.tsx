@@ -1,7 +1,16 @@
 import { Fragment, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, exportUrl } from "../api/client";
-import type { GroupDetail, GroupEntry, GroupsPage, MatchEntry, MatchesPageData } from "../api/types";
+import type {
+  CleanupStatus,
+  GroupDetail,
+  GroupEntry,
+  GroupsPage,
+  MatchEntry,
+  MatchesPageData,
+  QuarantinePlan,
+  QuarantineResult,
+} from "../api/types";
 import { EmptyState, ErrorBanner, LoadingState, StatusBadge } from "../components/Feedback";
 import CompareMatrix from "../components/CompareMatrix";
 import { formatBytes } from "../utils/format";
@@ -428,8 +437,126 @@ function ReviewForm({ group, onSaved }: { group: GroupDetail; onSaved: () => voi
         {busy ? "Speichert…" : "Review speichern"}
       </button>
       <p className="faint" style={{ marginTop: 8 }}>
-        Rein informativ im App-Index. Es wird keine Mediendatei gelöscht, verschoben oder umbenannt.
+        Das Review selbst verschiebt oder löscht nichts. Mit aktivierter, separat freigegebener
+        Aufräumfunktion (siehe Scans-Seite) kann daraus unten gezielt eine Quarantäne-Verschiebung
+        ausgelöst werden.
       </p>
+    </div>
+  );
+}
+
+function QuarantineAction({ group, onDone }: { group: GroupDetail; onDone: () => void }) {
+  const [plan, setPlan] = useState<QuarantinePlan | null>(null);
+  const [result, setResult] = useState<QuarantineResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const cleanupStatusQuery = useQuery({
+    queryKey: ["cleanup-status"],
+    queryFn: () => api.get<CleanupStatus>("/cleanup/status"),
+  });
+
+  if (group.type !== "exact_duplicate") return null;
+  if (!cleanupStatusQuery.data) return null;
+
+  if (!cleanupStatusQuery.data.enabled) {
+    return (
+      <p className="faint" style={{ marginTop: 10 }}>
+        Aufräumen (Quarantäne) ist deaktiviert — auf dem Server muss zuerst <code>MDI_QUARANTINE_DIR</code>{" "}
+        gesetzt und die betroffene Root auf der Scans-Seite dafür freigegeben werden.
+      </p>
+    );
+  }
+
+  const keepIds = group.review?.chosen_keep_file_ids ?? [];
+  const eligible = group.review?.status === "reviewed" && keepIds.length > 0;
+  if (!eligible) {
+    return (
+      <p className="faint" style={{ marginTop: 10 }}>
+        Aufräumen erst möglich, nachdem das Review oben mit Status "Geprüft" und mindestens einer
+        behaltenen Datei gespeichert wurde.
+      </p>
+    );
+  }
+
+  async function loadPlan() {
+    setError(null);
+    setResult(null);
+    setBusy(true);
+    try {
+      setPlan(await api.get<QuarantinePlan>(`/groups/${group.id}/quarantine-plan`));
+    } catch (err) {
+      setError(err instanceof ApiError ? String(err.detail) : "Vorschau konnte nicht geladen werden.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function execute() {
+    if (!plan || plan.items.length === 0) return;
+    const summary = plan.items.map((i) => `${i.relative_path}\n  → ${i.quarantine_path}`).join("\n\n");
+    if (
+      !window.confirm(
+        `${plan.items.length} Datei(en) jetzt in Quarantäne verschieben (nicht löschen, jederzeit manuell wiederherstellbar)?\n\n${summary}`,
+      )
+    ) {
+      return;
+    }
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await api.post<QuarantineResult>(`/groups/${group.id}/quarantine`);
+      setResult(res);
+      setPlan(null);
+      onDone();
+    } catch (err) {
+      setError(err instanceof ApiError ? String(err.detail) : "Verschieben fehlgeschlagen.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div style={{ marginTop: 10 }}>
+      {error && <div className="error-banner">{error}</div>}
+      {!plan && !result && (
+        <button className="btn btn-secondary" disabled={busy} onClick={() => void loadPlan()}>
+          {busy ? "Lädt…" : "Aufräumen vorbereiten (Vorschau)"}
+        </button>
+      )}
+      {plan && (
+        <div className="card" style={{ marginTop: 8 }}>
+          <p className="section-title">Vorschau: {plan.items.length} Datei(en) würden verschoben</p>
+          <ul style={{ margin: 0, paddingLeft: 18 }}>
+            {plan.items.map((i) => (
+              <li key={i.file_id} className="faint">
+                {i.relative_path} → <span className="path">{i.quarantine_path}</span>
+              </li>
+            ))}
+          </ul>
+          <div className="chip-group" style={{ marginTop: 10 }}>
+            <button className="btn btn-danger" disabled={busy || plan.items.length === 0} onClick={() => void execute()}>
+              {busy ? "Verschiebt…" : "Jetzt in Quarantäne verschieben"}
+            </button>
+            <button className="btn btn-secondary" onClick={() => setPlan(null)}>
+              Abbrechen
+            </button>
+          </div>
+        </div>
+      )}
+      {result && (
+        <div className="card" style={{ marginTop: 8 }}>
+          <p className="section-title">Ergebnis</p>
+          <ul style={{ margin: 0, paddingLeft: 18 }}>
+            {result.items.map((i) => (
+              <li key={i.file_id} className={i.status === "error" ? "faint" : undefined}>
+                <StatusBadge status={i.status === "moved" ? "ok" : "error"} /> {i.relative_path}
+                {i.detail && <span className="faint"> — {i.detail}</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }
@@ -504,6 +631,13 @@ function GroupDetailPanel({
         <ReviewForm
           group={data}
           onSaved={() => {
+            void refetch();
+            void queryClient.invalidateQueries({ queryKey: ["groups"] });
+          }}
+        />
+        <QuarantineAction
+          group={data}
+          onDone={() => {
             void refetch();
             void queryClient.invalidateQueries({ queryKey: ["groups"] });
           }}

@@ -101,6 +101,11 @@ class Settings:
     reports: ReportSettings
     locale: str = "de-DE"
     timezone: str = "Europe/Berlin"
+    # Aufräumfunktion (Quarantäne), siehe AGENTS.md Abschnitt 2 "Eng gefasste
+    # Ausnahme": None = Feature global deaktiviert (Standard). Nur über ENV
+    # gesetzt, bewusst nicht über YAML/DB, damit das Aktivieren eine bewusste
+    # Infrastrukturentscheidung bleibt, keine Laufzeiteinstellung.
+    quarantine_dir: Path | None = None
 
 
 def _load_yaml_defaults(config_path: Path) -> dict[str, Any]:
@@ -150,6 +155,9 @@ def get_settings() -> Settings:
     session_secret = os.environ.get("MDI_SESSION_SECRET") or ensure_secret_file(
         secrets_dir / "session_secret"
     )
+
+    quarantine_dir_raw = os.environ.get("MDI_QUARANTINE_DIR", "").strip()
+    quarantine_dir = Path(quarantine_dir_raw).resolve() if quarantine_dir_raw else None
 
     settings = Settings(
         data_dir=data_dir,
@@ -209,6 +217,7 @@ def get_settings() -> Settings:
         ),
         locale=str(yaml_defaults.get("locale", "de-DE")),
         timezone=str(yaml_defaults.get("timezone", "Europe/Berlin")),
+        quarantine_dir=quarantine_dir,
     )
     _SETTINGS = settings
     return settings

@@ -68,6 +68,11 @@ class Root(Base):
     last_validated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     validation_status: Mapped[str] = mapped_column(String(32), default="unvalidated")
     validation_message: Mapped[str | None] = mapped_column(Text)
+    # Aufräumfunktion (Quarantäne), siehe AGENTS.md Abschnitt 2 "Eng gefasste
+    # Ausnahme": nur scharf, wenn zusätzlich MDI_QUARANTINE_DIR gesetzt ist UND
+    # der Mount dieser Root zum Zeitpunkt des Aktivierens bestätigt beschreibbar
+    # war (app/path_safety.py::validate_root_cleanup_mount). Default False.
+    cleanup_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class File(Base):
@@ -90,7 +95,11 @@ class File(Base):
     nlink: Mapped[int | None] = mapped_column(Integer)
     extension: Mapped[str] = mapped_column(String(32), default="")
     media_type: Mapped[str] = mapped_column(String(16), default="other")
-    state: Mapped[str] = mapped_column(String(16), default="active")  # active|missing|error
+    # active|missing|error|quarantined. "quarantined": bewusst per Aufräumfunktion
+    # aus der Quelle verschoben (app/cleanup.py) — eigener Wert statt "missing",
+    # damit ein beabsichtigtes Verschieben nie wie ein unerwarteter Datenverlust
+    # aussieht (siehe AGENTS.md: "niemals Dateien als verschwunden markieren").
+    state: Mapped[str] = mapped_column(String(16), default="active")
     stat_signature: Mapped[str] = mapped_column(String(128), nullable=False)
     partial_hash: Mapped[str | None] = mapped_column(String(64))
     partial_hash_algo: Mapped[str | None] = mapped_column(String(16))
@@ -381,4 +390,25 @@ class AuditLogEntry(Base):
     user_id: Mapped[str | None] = mapped_column(String(36))
     action: Mapped[str] = mapped_column(String(64), nullable=False)
     detail_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class QuarantineEntry(Base):
+    """Protokoll jeder tatsächlichen Quarantäne-Verschiebung (app/cleanup.py).
+
+    Getrennt vom allgemeinen AuditLogEntry, weil hier zusätzlich die beiden
+    konkreten Pfade (vorher/nachher) strukturiert erhalten bleiben müssen —
+    das ist die Grundlage für eine mögliche spätere "Wiederherstellen"-Funktion
+    und für die manuelle Prüfung/Löschung durch den Nutzer außerhalb der App.
+    """
+
+    __tablename__ = "quarantine_entries"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    file_id: Mapped[str] = mapped_column(String(36), ForeignKey("files.id", ondelete="CASCADE"))
+    root_id: Mapped[str] = mapped_column(String(36), ForeignKey("roots.id", ondelete="CASCADE"))
+    group_id: Mapped[str] = mapped_column(String(36), ForeignKey("groups.id", ondelete="CASCADE"))
+    original_relative_path: Mapped[str] = mapped_column(Text, nullable=False)
+    quarantine_path: Mapped[str] = mapped_column(Text, nullable=False)
+    performed_by_user_id: Mapped[str | None] = mapped_column(String(36))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)

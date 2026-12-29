@@ -15,6 +15,15 @@ services:
       # speichert der Browser den Session-Cookie nicht (Login/Setup
       # schlaegt sonst mit "Nicht angemeldet" fehl, Image-Default ist "1").
       MDI_COOKIE_SECURE: "0"
+      # Aufräumfunktion (Quarantäne für bestätigte Exakt-Duplikate), siehe
+      # AGENTS.md Abschnitt 2 und PROJEKTSTATUS.md ("Aufräumfunktion"):
+      # standardmäßig AUS. Nur setzen, wenn du diese eng gefasste Ausnahme
+      # bewusst willst — erfordert zusätzlich unten das Quarantäne-Volume
+      # UND pro Root ein admin-seitiges Scharfstellen in der Weboberfläche
+      # (das wiederum nur gelingt, wenn der jeweilige Quell-Mount unten
+      # testweise read_only entfernt bekommt — bewusst zwei getrennte
+      # Schritte, nicht versehentlich gemeinsam aktivierbar).
+      # MDI_QUARANTINE_DIR: /quarantine
     volumes:
       - type: bind
         source: /mnt/user/appdata/media-duplicate-inspector
@@ -28,6 +37,13 @@ services:
         bind:
           create_host_path: false
       # Weitere verifizierte Pfade erst bei Bedarf ergänzen (immer read_only: true).
+      # Nur bei aktivierter Aufräumfunktion (s. o.), separater, bewusst
+      # beschreibbarer Mount — NICHT derselbe Pfad wie ein Quell-Mount:
+      # - type: bind
+      #   source: /mnt/user/DEIN_QUARANTAENE_ZIEL
+      #   target: /quarantine
+      #   bind:
+      #     create_host_path: false
     read_only: true
     tmpfs:
       - /tmp:size=256m,mode=1777

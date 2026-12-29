@@ -39,6 +39,7 @@ export function StatusBadge({ status }: { status: string }) {
     interrupted: { cls: "warn", label: "Unterbrochen" },
     active: { cls: "ok", label: "Aktiv" },
     missing: { cls: "warn", label: "Fehlt" },
+    quarantined: { cls: "accent", label: "In Quarantäne" },
     open: { cls: "", label: "Offen" },
     reviewed: { cls: "ok", label: "Geprüft" },
     intentional_variant: { cls: "accent", label: "Absichtliche Variante" },

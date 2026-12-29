@@ -54,6 +54,7 @@ class RootOut(BaseModel):
     last_validated_at: datetime | None
     created_at: datetime
     updated_at: datetime
+    cleanup_enabled: bool
 
 
 class DirectoryEntryOut(BaseModel):
@@ -450,3 +451,35 @@ class MaintenanceStatusOut(BaseModel):
 class MaintenanceRunOut(BaseModel):
     pruned_jobs: int
     vacuumed: bool
+
+
+class CleanupStatusOut(BaseModel):
+    """Globaler Status der Aufräumfunktion (siehe AGENTS.md Abschnitt 2,
+    "Eng gefasste Ausnahme"). Kein Secret — nur ob/wohin konfiguriert, damit
+    das Frontend den Hinweis ("erst MDI_QUARANTINE_DIR setzen") anzeigen kann."""
+
+    enabled: bool
+    quarantine_dir: str | None
+
+
+class QuarantinePlanItemOut(BaseModel):
+    file_id: str
+    relative_path: str
+    quarantine_path: str
+
+
+class QuarantinePlanOut(BaseModel):
+    group_id: str
+    items: list[QuarantinePlanItemOut]
+
+
+class QuarantineResultItemOut(BaseModel):
+    file_id: str
+    relative_path: str
+    status: Literal["moved", "error"]
+    detail: str | None = None
+
+
+class QuarantineResultOut(BaseModel):
+    group_id: str
+    items: list[QuarantineResultItemOut]

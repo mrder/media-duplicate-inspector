@@ -19,6 +19,7 @@ from app.db import Base, get_engine
 from app.maintenance import maintenance_loop
 from app.routers import (
     auth,
+    cleanup,
     comparisons,
     dashboard,
     exports,
@@ -105,6 +106,7 @@ for router in (
     settings_router.router,
     tmdb.router,
     users.router,
+    cleanup.router,
 ):
     app.include_router(router)
 

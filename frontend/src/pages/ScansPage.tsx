@@ -1,7 +1,16 @@
 import { Fragment, useEffect, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../api/client";
-import type { BrowseResult, DiscoveredRoot, Job, JobProgress, RootInfo, ScanErrorEntry, Schedule } from "../api/types";
+import type {
+  BrowseResult,
+  CleanupStatus,
+  DiscoveredRoot,
+  Job,
+  JobProgress,
+  RootInfo,
+  ScanErrorEntry,
+  Schedule,
+} from "../api/types";
 import { ErrorBanner, LoadingState, StatusBadge } from "../components/Feedback";
 import { useAuth } from "../context/AuthContext";
 import { formatBytes, formatDateTime } from "../utils/format";
@@ -284,7 +293,17 @@ function NewRootForm({ onCreated }: { onCreated: () => void }) {
   );
 }
 
-function RootsTable({ roots, canManage, onChanged }: { roots: RootInfo[]; canManage: boolean; onChanged: () => void }) {
+function RootsTable({
+  roots,
+  canManage,
+  onChanged,
+  cleanupStatus,
+}: {
+  roots: RootInfo[];
+  canManage: boolean;
+  onChanged: () => void;
+  cleanupStatus: CleanupStatus | undefined;
+}) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editLabel, setEditLabel] = useState("");
@@ -333,6 +352,19 @@ function RootsTable({ roots, canManage, onChanged }: { roots: RootInfo[]; canMan
     }
   }
 
+  async function toggleCleanupEnabled(root: RootInfo) {
+    setError(null);
+    setBusyId(root.id);
+    try {
+      await api.post(`/roots/${root.id}/${root.cleanup_enabled ? "cleanup-disable" : "cleanup-enable"}`);
+      onChanged();
+    } catch (err) {
+      setError(err instanceof ApiError ? String(err.detail) : "Aufräumen konnte nicht umgeschaltet werden.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   function startEdit(root: RootInfo) {
     setEditingId(root.id);
     setEditLabel(root.label);
@@ -375,6 +407,16 @@ function RootsTable({ roots, canManage, onChanged }: { roots: RootInfo[]; canMan
             <th>Host-Pfad (Hinweis)</th>
             <th>Status</th>
             <th>Aktiviert</th>
+            <th>
+              Aufräumen
+              <span
+                className="faint"
+                style={{ marginLeft: 4, cursor: "help" }}
+                title="Verschiebt nicht behaltene Exakt-Duplikate in Quarantäne (siehe Gruppen-Review auf der Treffer-Seite). Nie Löschen, standardmäßig aus."
+              >
+                ⓘ
+              </span>
+            </th>
             {canManage && <th>Aktionen</th>}
           </tr>
         </thead>
@@ -447,6 +489,32 @@ function RootsTable({ roots, canManage, onChanged }: { roots: RootInfo[]; canMan
                 {r.validation_message && <div className="faint" style={{ marginTop: 2 }}>{r.validation_message}</div>}
               </td>
               <td>{r.enabled ? "Ja" : "Nein"}</td>
+              <td>
+                {!cleanupStatus?.enabled ? (
+                  <span className="faint" title="Auf dem Server MDI_QUARANTINE_DIR setzen, um diese Funktion zu aktivieren.">
+                    deaktiviert
+                  </span>
+                ) : (
+                  <>
+                    <StatusBadge status={r.cleanup_enabled ? "aktiv" : "deaktiviert"} />
+                    {canManage && (
+                      <button
+                        className="btn btn-secondary btn-small"
+                        style={{ marginLeft: 6 }}
+                        disabled={busyId === r.id}
+                        onClick={() => void toggleCleanupEnabled(r)}
+                        title={
+                          r.cleanup_enabled
+                            ? "Aufräumen für diese Root wieder deaktivieren."
+                            : "Nur möglich, wenn der Mount dieser Root gerade tatsächlich beschreibbar ist (Docker-Volume ohne :ro)."
+                        }
+                      >
+                        {r.cleanup_enabled ? "Deaktivieren" : "Aktivieren"}
+                      </button>
+                    )}
+                  </>
+                )}
+              </td>
               {canManage && (
                 <td>
                   <div className="chip-group">
@@ -1026,6 +1094,10 @@ export default function ScansPage() {
   const queryClient = useQueryClient();
 
   const rootsQuery = useQuery({ queryKey: ["roots"], queryFn: () => api.get<RootInfo[]>("/roots") });
+  const cleanupStatusQuery = useQuery({
+    queryKey: ["cleanup-status"],
+    queryFn: () => api.get<CleanupStatus>("/cleanup/status"),
+  });
   const jobsQuery = useQuery({
     queryKey: ["jobs"],
     queryFn: () => api.get<Job[]>("/jobs", { limit: 20 }),
@@ -1039,6 +1111,7 @@ export default function ScansPage() {
 
   function invalidateAll() {
     void queryClient.invalidateQueries({ queryKey: ["roots"] });
+    void queryClient.invalidateQueries({ queryKey: ["cleanup-status"] });
     void queryClient.invalidateQueries({ queryKey: ["roots-discover"] });
     void queryClient.invalidateQueries({ queryKey: ["jobs"] });
     void queryClient.invalidateQueries({ queryKey: ["dashboard"] });
@@ -1058,7 +1131,16 @@ export default function ScansPage() {
 
       <div className="card">
         <p className="section-title">Scan-Wurzeln</p>
-        {rootsQuery.isLoading ? <LoadingState /> : <RootsTable roots={rootsQuery.data ?? []} canManage={canManage} onChanged={invalidateAll} />}
+        {rootsQuery.isLoading ? (
+          <LoadingState />
+        ) : (
+          <RootsTable
+            roots={rootsQuery.data ?? []}
+            canManage={canManage}
+            onChanged={invalidateAll}
+            cleanupStatus={cleanupStatusQuery.data}
+          />
+        )}
       </div>
 
       {canManage && (

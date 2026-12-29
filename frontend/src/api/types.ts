@@ -17,6 +17,35 @@ export interface RootInfo {
   last_validated_at: string | null;
   created_at: string;
   updated_at: string;
+  cleanup_enabled: boolean;
+}
+
+export interface CleanupStatus {
+  enabled: boolean;
+  quarantine_dir: string | null;
+}
+
+export interface QuarantinePlanItem {
+  file_id: string;
+  relative_path: string;
+  quarantine_path: string;
+}
+
+export interface QuarantinePlan {
+  group_id: string;
+  items: QuarantinePlanItem[];
+}
+
+export interface QuarantineResultItem {
+  file_id: string;
+  relative_path: string;
+  status: "moved" | "error";
+  detail: string | null;
+}
+
+export interface QuarantineResult {
+  group_id: string;
+  items: QuarantineResultItem[];
 }
 
 export interface DirectoryEntry {

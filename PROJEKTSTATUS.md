@@ -693,3 +693,62 @@ rein zeichenkettenbasiert zufällig ähnlich aussehen.
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
 | 29.12.2026 | Namensabgleich: Kamera-/Messenger-Autonamen ausgeschlossen (title-v2), Dauer-Widerspruch jetzt sichtbarer Konflikt (name-v2), Algorithmusversion erzwingt Neubewertung; neue Vorschau (Bild-Thumbnail/Videoframe) in der Vergleichsmatrix (`app/thumbnails.py`, `GET /files/{id}/thumbnail`) | pytest 187/4 skipped (10 neue Tests: Titel-Parser, Name-Matcher, Thumbnails, API), 1 vorbestehender unabhängiger Flake (`test_scheduler_triggers_due_schedule_and_skips_disabled_root`, reproduziert auch isoliert vor dieser Änderung); ruff clean; tsc+Build grün; Browser-E2E (Scratch-Server: WhatsApp-Namenspaar erzeugt keinen Treffer mehr, Bild-Vorschau zeigt echtes Bild, Video-Vorschau fällt ohne ffmpeg sauber auf Hinweistext zurück) | Bestehende WhatsApp-Namenstreffer auf dem echten Server werden erst beim nächsten Scan als "veraltet" markiert, nicht automatisch bereinigt; Video-Vorschau in dieser Entwicklungsumgebung nicht mit echtem ffmpeg verifiziert (hier nicht installiert) |
+
+## Aufräumfunktion (Quarantäne) für bestätigte Exakt-Duplikate (29.12.2026)
+
+Anlass: Nutzerwunsch, das in der vorigen Änderung bewusst zurückgestellte
+"manuelle Aufräumen/Löschen von Duplikaten" jetzt vorzubereiten — per ENV
+aktivierbar, standardmäßig aus, mit Hinweis im Webinterface, falls jemand
+es ohne Aktivierung versucht.
+
+Das ist eine **explizite, eng gefasste Ausnahme** von der bisherigen
+"unverhandelbaren Sicherheitsregel" in `AGENTS.md` Abschnitt 2 ("keine
+Lösch-/Verschiebeoperationen an Quellmedien") — genau die dort selbst
+vorgesehene "gesonderte Nutzerfreigabe für ein späteres Projektfeature".
+`AGENTS.md` wurde dafür um einen neuen, präzise abgegrenzten Absatz
+ergänzt (nicht ersatzlos gestrichen); alle übrigen Invarianten bleiben
+unverändert (Mounts standardmäßig weiterhin read-only, kein Score-
+basiertes Löschen, admin-only, protokolliert).
+
+**Zwei-Schalter-Design**, weil ein `:ro`-Docker-Mount jede Schreiboperation
+physisch verweigert, unabhängig von App-Logik:
+1. Globaler Schalter `MDI_QUARANTINE_DIR` (ENV, Default nicht gesetzt):
+   wohin verschoben wird — frei wählbarer, separat gemounteter,
+   beschreibbarer Pfad (muss nicht der Quell-Mount sein).
+2. Pro-Root-Schalter `Root.cleanup_enabled` (DB, Default aus): woraus
+   verschoben werden darf. Nur admin-seitig scharfstellbar, wenn
+   `app/path_safety.py::validate_root_cleanup_mount()` den Mount dieser
+   Root **in diesem Moment** als tatsächlich beschreibbar bestätigt (nie
+   bei read-only oder unbestätigtem Status — fail-closed, Umkehrung der
+   bestehenden Scan-Root-Prüfung `validate_root_is_usable`).
+
+Wirkt ausschließlich auf `Group.type == "exact_duplicate"`-Gruppen
+(Vollhash-bestätigt, nie Namens-/Fingerprint-Ähnlichkeitshinweise) mit
+bereits gespeicherter `Review` (Status "reviewed", nicht-leere
+`chosen_keep_file_ids` — bestehendes Feld, keine neue Auswahl-UI nötig)
+und lehnt ab, wenn eine Gruppe dadurch vollständig geleert würde.
+Verschiebt (`shutil.move`, funktioniert sowohl bei gleichem als auch bei
+unterschiedlichem Dateisystem), **löscht nie** — weder Quelle noch
+Quarantäne; echtes Löschen bleibt bewusst App-seitig nicht implementiert,
+das macht der Nutzer bei Bedarf selbst außerhalb der App. Jede Datei
+einzeln behandelt (ein Fehler blockiert die übrigen nicht), jede
+Verschiebung protokolliert (`quarantine_entries` + `AuditLogEntry`),
+`File.state` bekommt dafür den neuen Wert `quarantined` (eigener Wert
+statt `missing`, damit ein beabsichtigtes Verschieben nie wie
+unerwarteter Datenverlust aussieht).
+
+- Backend: `app/cleanup.py` (`plan_quarantine_move`/`execute_quarantine_move`),
+  neue Migration `b2d4e6f8a1c3` (`roots.cleanup_enabled`, Tabelle
+  `quarantine_entries`), neue Routen `POST /roots/{id}/cleanup-enable`
+  `.../cleanup-disable`, `GET /cleanup/status`, `GET/POST
+  /groups/{id}/quarantine-plan` `.../quarantine`.
+- Frontend: Scans-Seite zeigt je Root einen Aufräumen-Status/Schalter
+  (mit Hinweis-Tooltip, wenn global deaktiviert); Treffer-Seite zeigt im
+  Gruppen-Review-Panel nach gespeichertem Review einen Vorschau-Dialog
+  (zeigt exakt, welche Datei wohin verschoben würde) mit Bestätigung vor
+  dem eigentlichen Verschieben.
+
+### Entwicklungsprotokoll (Fortsetzung 18)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 29.12.2026 | Aufräumfunktion (Quarantäne): `MDI_QUARANTINE_DIR` + `Root.cleanup_enabled` Zwei-Schalter-Gate, `app/cleanup.py`, Migration `b2d4e6f8a1c3`, neue Routen (`/cleanup/status`, `/roots/{id}/cleanup-enable|disable`, `/groups/{id}/quarantine-plan|quarantine`), Frontend-UI auf Scans-/Treffer-Seite, `AGENTS.md`-Ausnahme dokumentiert | pytest 215/4 skipped (15 neue Tests: `test_cleanup.py`, `test_api_cleanup.py`), derselbe 1 vorbestehende unabhängige Flake wie oben; ruff clean; tsc+Build grün; Browser-E2E (Scratch-Server: ohne `MDI_QUARANTINE_DIR` zeigt UI korrekt den Deaktiviert-Hinweis; mit gesetzter ENV-Variable schlägt das Scharfstellen einer Root korrekt mit "Beschreibbarkeit nicht bestätigbar, fail-closed" fehl, da diese Windows-Entwicklungsumgebung kein `/proc/self/mountinfo` hat — der volle Erfolgspfad mit tatsächlich verschobener Datei ist stattdessen in `test_cleanup.py::test_execute_moves_files_and_records_entries` und `test_api_cleanup.py::test_quarantine_group_full_success_path` über einen gemockten beschreibbaren Mount verifiziert) | Der volle Erfolgspfad (Root-Mount tatsächlich beschreibbar) ist hier nur über gemockten `check_mount_readonly` getestet, nicht gegen einen echten Linux-Mount — Verifikation gegen den echten Docker-Build/Unraid-Server steht noch aus; kein "Wiederherstellen"-Button (Daten dafür liegen in `quarantine_entries`, UI ist ein möglicher späterer Slice) |

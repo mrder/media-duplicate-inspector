@@ -58,6 +58,20 @@ auf Pro-Datei-DB-Commits als begrenzenden Faktor, nicht auf CPU-Arbeit) —
 Noch offen aus dieser Phase: Ausschlussfenster für Scan-Startzeiten,
 Mehrsprachigkeit, PostgreSQL-Option.
 
+## Phase F — Aufräumfunktion (Quarantäne), gesonderte Nutzerfreigabe
+War in keiner vorherigen Phase geplant — `AGENTS.md` Abschnitt 2 schloss
+Lösch-/Verschiebeoperationen an Quellmedien ursprünglich als
+"unverhandelbare Sicherheitsregel" aus und sah das ausdrücklich nur als
+"eigenes, späteres Projektfeature mit gesonderter Benutzerfreigabe" vor.
+Diese Freigabe ist am 29.12.2026 erteilt worden.
+
+**Umgesetzt 29.12.2026 (siehe PROJEKTSTATUS.md):** Env-gesteuertes
+(`MDI_QUARANTINE_DIR`, Default aus) + pro Root freizuschaltendes
+(`cleanup_enabled`, nur bei bestätigt beschreibbarem Mount) Verschieben
+bestätigter Exakt-Duplikate in ein konfigurierbares Quarantäneverzeichnis.
+Kein Löschen. `AGENTS.md` entsprechend um eine eng gefasste, dokumentierte
+Ausnahme ergänzt.
+
 ## Pflicht-Testmatrix
 | Test | Erwartung |
 |---|---|

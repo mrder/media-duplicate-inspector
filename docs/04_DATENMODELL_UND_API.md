@@ -61,6 +61,14 @@ Alle Responses JSON, außer Export. Auth/Role Checks pro Route. Request-Limits u
 
 Pfadbrowser erhält root_id + relative_path, serverseitig kanonisch auflösen und begrenzen. Kein Endpoint wie /download?path=...; wenn später Preview gewünscht, nur generiertes, begrenztes Vorschaubild über file_id, kein Rohfilm-Download und keine Medien-Veröffentlichung.
 
+**Nachtrag 29.12.2026 — eng gefasste Ausnahme zu "keine Wege zum Ändern der
+Mediendateien":** siehe AGENTS.md Abschnitt 2 und PROJEKTSTATUS.md
+("Aufräumfunktion (Quarantäne)"). Env-/pro-Root-gesteuert, standardmäßig
+aus, wirkt ausschließlich auf bestätigte Exakt-Duplikate, verschiebt statt
+löscht. Neue, admin-only Routen: `POST /roots/{id}/cleanup-enable|disable`,
+`GET /cleanup/status`, `GET /groups/{id}/quarantine-plan`,
+`POST /groups/{id}/quarantine`.
+
 ### Scan-Request (Beispieldaten)
 ```json
 {

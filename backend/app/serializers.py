@@ -25,6 +25,7 @@ def root_to_out(root: Root) -> RootOut:
         last_validated_at=root.last_validated_at,
         created_at=root.created_at,
         updated_at=root.updated_at,
+        cleanup_enabled=root.cleanup_enabled,
     )
 
 

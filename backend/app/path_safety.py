@@ -120,6 +120,55 @@ def validate_root_is_usable(container_path: str) -> tuple[Path, str, str]:
     return resolved, "ok", detail
 
 
+def validate_root_cleanup_mount(container_path: str) -> tuple[Path, str, str]:
+    """Prüft, ob der Mount einer Root für die Aufräumfunktion freigegeben werden darf.
+
+    Spiegelbild von `validate_root_is_usable`: dort wird ein beschreibbarer Mount
+    abgelehnt (fail-closed für Scan-Zwecke), hier wird er verlangt. Ein
+    unbestätigbarer ("None") Status gilt hier als Ablehnung, nicht als Freigabe —
+    sonst könnte ein versehentlich beschreibbarer Mount unbemerkt durchrutschen.
+    """
+    try:
+        resolved = resolve_root_path(container_path)
+    except PathSafetyError as exc:
+        return Path(container_path), "error", str(exc)
+
+    is_ro, detail = check_mount_readonly(resolved)
+    if is_ro is True:
+        return resolved, "error", f"Mount ist read-only, Aufräumen nicht möglich: {detail}"
+    if is_ro is None:
+        return resolved, "error", f"Beschreibbarkeit nicht bestätigbar, fail-closed: {detail}"
+    return resolved, "ok", detail
+
+
+def resolve_quarantine_dir(raw_path: Path) -> tuple[Path | None, str]:
+    """Validiert das konfigurierte Quarantäneverzeichnis (MDI_QUARANTINE_DIR).
+
+    Anders als bei Scan-Roots MUSS dieser Pfad beschreibbar sein. Bei jedem
+    Problem (nicht erreichbar, Symlink, read-only) wird None zurückgegeben statt
+    eine Exception zu werfen — die Aufräumfunktion bleibt dann einfach
+    deaktiviert (fail-closed), statt den App-Start zu verhindern.
+    """
+    if os.path.islink(raw_path):
+        return None, "Quarantäneverzeichnis darf kein Symlink sein"
+    try:
+        resolved = raw_path.resolve(strict=True)
+    except OSError as exc:
+        return None, f"Quarantäneverzeichnis nicht erreichbar: {exc}"
+    if not resolved.is_dir():
+        return None, "Quarantäneverzeichnis ist kein Verzeichnis"
+    is_ro, detail = check_mount_readonly(resolved)
+    if is_ro is True:
+        return None, f"Quarantäneverzeichnis ist read-only: {detail}"
+    probe = resolved / ".mdi-write-check"
+    try:
+        probe.write_text("", encoding="utf-8")
+        probe.unlink()
+    except OSError as exc:
+        return None, f"Quarantäneverzeichnis nicht beschreibbar: {exc}"
+    return resolved, f"ok ({detail})"
+
+
 def iter_dir_safe(dir_path: Path) -> list[DirEntryInfo]:
     """Listet ein Verzeichnis ohne Symlinks zu verfolgen oder zu öffnen."""
     entries: list[DirEntryInfo] = []

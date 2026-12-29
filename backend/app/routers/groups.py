@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.cleanup import CleanupError, GroupNotFoundError, execute_quarantine_move, plan_quarantine_move
 from app.db import get_db
 from app.models import File, Group, GroupMember, MatchRecord, Review, User
 from app.schemas import (
@@ -16,9 +17,13 @@ from app.schemas import (
     GroupOut,
     GroupsPage,
     PageMeta,
+    QuarantinePlanItemOut,
+    QuarantinePlanOut,
+    QuarantineResultItemOut,
+    QuarantineResultOut,
     ReviewOut,
 )
-from app.security import get_current_user
+from app.security import get_current_user, require_admin
 from app.serializers import file_to_out, match_to_out
 
 router = APIRouter(prefix="/api/v1/groups", tags=["groups"])
@@ -154,3 +159,48 @@ def group_members(
     order = sort_col.asc() if sort_direction == "asc" else sort_col.desc()
     rows = q.order_by(order, File.id.asc()).offset(offset).limit(limit).all()
     return [file_to_out(db, f) for f in rows]
+
+
+@router.get("/{group_id}/quarantine-plan", response_model=QuarantinePlanOut)
+def get_quarantine_plan(
+    group_id: str, db: Session = Depends(get_db), _admin: User = Depends(require_admin)
+) -> QuarantinePlanOut:
+    """Zeigt, welche Dateien bei einer Bestätigung verschoben würden, wohin —
+    ohne etwas zu verändern. Für den Bestätigungsdialog im Frontend."""
+    try:
+        items = plan_quarantine_move(db, group_id)
+    except GroupNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except CleanupError as exc:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    return QuarantinePlanOut(
+        group_id=group_id,
+        items=[
+            QuarantinePlanItemOut(
+                file_id=i.file_id, relative_path=i.relative_path, quarantine_path=i.quarantine_path
+            )
+            for i in items
+        ],
+    )
+
+
+@router.post("/{group_id}/quarantine", response_model=QuarantineResultOut)
+def quarantine_group(
+    group_id: str,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> QuarantineResultOut:
+    """Verschiebt die nicht behaltenen aktiven Mitglieder dieser Exakt-Duplikat-
+    Gruppe ins konfigurierte Quarantäneverzeichnis (siehe AGENTS.md Abschnitt 2,
+    "Eng gefasste Ausnahme"). Löscht nie etwas, admin-only, jede Datei einzeln
+    protokolliert; ein Fehler bei einer Datei blockiert die übrigen nicht."""
+    try:
+        results = execute_quarantine_move(db, group_id, admin.id)
+    except GroupNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except CleanupError as exc:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    return QuarantineResultOut(
+        group_id=group_id,
+        items=[QuarantineResultItemOut(**r) for r in results],
+    )
