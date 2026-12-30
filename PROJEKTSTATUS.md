@@ -1019,3 +1019,56 @@ Tooltip entsprechend korrigiert.
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
 | 30.12.2026 | Neuer Button "Erneut starten" im Jobverlauf für `interrupted`/`failed`/`completed_with_errors`/`canceled`-Jobs — startet einen neuen Scan mit denselben Wurzeln/Profil/Filtern, keine Backend-Änderung nötig; Tooltip nach echtem Nutzertest korrigiert (Discover läuft immer komplett neu, nur Hash/Metadaten/Namensabgleich sind idempotent) | tsc+Build clean, Browser-Verifikation im Scratch-Server mit synthetischem `interrupted`-Job (passend zum Nutzer-Screenshot): Button erscheint, neuer Job startet und läuft erfolgreich durch | Kein echtes "Fortsetzen" des exakt selben Jobs (technisch nicht möglich nach Prozess-Neustart); Discover-Stufe (Verzeichnisbaum + stat() je Datei) ist NICHT idempotent und läuft bei ~127.000 Dateien jedes Mal komplett neu — das ist der tatsächliche Grund für "startet alles von vorne" aus Nutzersicht, nicht ein Bug in den Hash-/Metadaten-Stufen |
+
+## Discover-Stufe beschleunigt: Commit pro Verzeichnis statt pro Datei (30.12.2026)
+
+Anlass: Nutzer hat "Erneut starten" auf dem echten Server getestet — der neue Job lief "von
+vorne", nicht annähernd sofort durch, obwohl Hashing/Metadaten laut Code eigentlich idempotent
+sind. Nach Prüfung von `scanner.py`: `_discover_root` committete bisher **nach jeder einzelnen
+Datei** (`with session_local() as db: ...; db.commit()` innerhalb der Pro-Datei-Schleife). Bei
+SQLite im WAL-Modus kostet jeder Commit einen Flush — bei ~127.000 Dateien potenziell der
+Löwenanteil der gesamten Laufzeit der Discover-Stufe, unabhängig vom eigentlichen `stat()`.
+
+Fix: Dateien werden jetzt gesammelt und in Chargen zu 500 committet (`DISCOVER_COMMIT_BATCH`),
+zusätzlich spätestens am Ende jedes Verzeichnisses geflusht. **Wichtiger Stolperstein dabei, der
+im ersten Anlauf übersehen und erst beim Testen gefunden wurde:** `checker.tick()` (Pause/Abbruch-
+Prüfung + Heartbeat) schreibt alle `CHECK_INTERVAL_FILES` (=25) Dateien über eine **eigene**
+DB-Verbindung. Hätte die Discover-Charge währenddessen eine offene, nicht committete Transaktion,
+würde SQLite (nur ein Schreiber gleichzeitig) `checker.tick()` bis `busy_timeout` (30 s) blockieren
+— und zwar **ohne Ausweg**, weil derselbe Thread, der in `checker.tick()` wartet, auch derjenige
+ist, der die eigene Transaktion erst noch committen müsste (echtes Selbst-Deadlock, kein bloßes
+Warten). Deshalb jetzt striktes "Sammeln ohne offene DB-Session, dann kurzer Flush": pro Datei
+wird während des Sammelns NICHT auf die DB zugegriffen, `checker.tick()` läuft also nie während
+eine Discover-Transaktion offen ist.
+
+- `backend/app/scanner.py`: `_discover_root` sammelt `(rel_path, stat, extension, media_type)`-
+  Tupel in einer Liste, flusht alle 500 Dateien sowie am Ende jedes Verzeichnisses über eine
+  neue, kurzlebige Session (`_flush_discover_batch`). Keine Änderung an der eigentlichen Logik
+  (neue Datei anlegen / `last_seen_at` aktualisieren / `stat_signature`-Änderung erkennt und
+  Hash-Felder zurücksetzt) — nur die Commit-Granularität.
+- Verifiziert direkt über `run_job_sync` (ohne Browser, schneller und präziser für dieses
+  spezielle Timing-/Nebenläufigkeitsproblem) gegen einen Scratch-Baum mit 1635 Dateien über 6
+  Verzeichnissen (5/10/20/100/300/1200 Dateien, das große Verzeichnis durchläuft bewusst 3
+  Flush-Chargen und >48 `checker.tick()`-Heartbeats während offener Sammelphase):
+  - Erster Lauf (`inventory`): 1635/1635 entdeckt, `completed`, kein Hang, kein
+    `database is locked`.
+  - Zweiter Lauf unverändert (`exact`, inkl. Hashing): 15,5 s → 1,2 s beim direkt folgenden
+    dritten, unveränderten Lauf (`processed: 0` im Hash-Schritt — Idempotenz unangetastet).
+  - Eine einzelne bereits gehashte Datei inhaltlich geändert, neuer Lauf: `processed: 1` im
+    Hash-Schritt (genau die geänderte Datei neu gehasht, alle anderen weiterhin übersprungen).
+  - Commit-Anzahl der Discover-Stufe in diesem Testbaum: 8 (6 Verzeichnisse + 2 zusätzliche
+    Chargen im 1200er-Verzeichnis) statt vorher 1635 — ca. 200-fache Reduktion; auf schnellem
+    lokalem NTFS kein messbarer Laufzeitunterschied (das `stat()` selbst dominiert dort), auf
+    langsamerem Storage (Unraid-Array, Netzwerk) sollte der Effekt deutlich stärker sein, da dort
+    der Commit-Flush pro Datei stärker ins Gewicht fällt.
+  - Volle Backend-Suite (202 passed/4 skipped), `mypy app` (0 Befunde), `ruff check` (clean)
+    nach dem Fix erneut grün.
+- Discover selbst bleibt bewusst NICHT idempotent (jede Datei wird weiterhin bei jedem Lauf
+  erneut `stat()`-et, siehe Eintrag oben) — das ist unverändert nötig, um Inhaltsänderungen bei
+  gleichem Dateinamen zu erkennen. Dieser Fix beschleunigt nur den DB-Overhead der Stufe, nicht
+  die Zahl der `stat()`-Aufrufe selbst.
+
+### Entwicklungsprotokoll (Fortsetzung 25)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 30.12.2026 | Discover-Stufe: Commit-Granularität von "pro Datei" auf "pro Charge (500) / pro Verzeichnis" geändert — reduziert SQLite-Commit-Overhead bei sehr großen Bibliotheken drastisch; dabei ein echtes Selbst-Deadlock-Risiko mit dem Heartbeat-Mechanismus (`checker.tick()`, eigene DB-Verbindung) erkannt und durch striktes "erst sammeln, dann kurz flushen ohne offene Session während tick()" vermieden | Direkter `run_job_sync`-Test mit 1635 Dateien über 6 Verzeichnisse (bis 1200 Dateien/Verzeichnis, >48 Heartbeats während Sammelphase): kein Hang, korrekte Idempotenz bei Hash/Metadaten weiterhin bestätigt (Change-Erkennung: genau 1 von 1634 Dateien neu gehasht nach gezielter Änderung); volle Suite 202/4, mypy clean, ruff clean | Kein Lasttest auf echter Unraid-/Netzwerk-Storage möglich (lokales NTFS zu schnell, um den Commit-Flush-Effekt in der Laufzeit sichtbar zu machen) — tatsächlicher Geschwindigkeitsgewinn beim Nutzer auf dem echten ~127.000-Dateien-Scan noch nicht gegengeprüft |

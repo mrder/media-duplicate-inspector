@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -238,8 +239,76 @@ def _discover_root(session_local, job_id: str, root: Root, checker: CooperativeC
         return "partial"
 
     seen_relative_paths: set[str] = set()
+    # Ein Commit pro Datei kostet bei sehr großen Bibliotheken (>100.000 Dateien) den
+    # Löwenanteil der Laufzeit (SQLite-WAL-Flush je Commit), nicht das stat() selbst
+    # (das ist beim Eintreffen hier über `files` bereits erledigt, siehe safe_walk).
+    # Deshalb werden mehrere Dateien gesammelt und zusammen committet. Wichtig: die
+    # DB-Session dafür wird NUR für den kurzen Flush selbst geöffnet, nie während
+    # checker.tick() läuft — tick() schreibt den Heartbeat über eine eigene, zweite
+    # Verbindung, und SQLite erlaubt nur einen Schreiber gleichzeitig. Bliebe die
+    # Discover-Transaktion währenddessen offen, würde tick() bis zu busy_timeout
+    # (30s) blockieren, ohne dass der eigene Thread die Sperre je wieder freigeben
+    # könnte (derselbe Thread kommt ja nicht zu seinem eigenen commit()). Ein
+    # Absturz mitten im Sammeln verliert nur ungesicherte Zeilen dieser einen
+    # Charge, kein Datenverlust, da hier nur gelesen, nie geschrieben wird.
+    DISCOVER_COMMIT_BATCH = 500
+
+    def _flush_discover_batch(batch: list[tuple[str, os.stat_result, str, str]]) -> None:
+        if not batch:
+            return
+        with session_local() as db:
+            for rel_path, st, extension, media_type in batch:
+                sig = stat_signature(st.st_size, st.st_mtime_ns)
+                existing = (
+                    db.query(File)
+                    .filter(File.root_id == root.id, File.relative_path == rel_path)
+                    .first()
+                )
+                now = datetime.now(timezone.utc)
+                if existing is None:
+                    db.add(
+                        File(
+                            root_id=root.id,
+                            relative_path=rel_path,
+                            size_bytes=st.st_size,
+                            mtime_ns=_safe_bigint(st.st_mtime_ns),
+                            ctime_ns=_safe_bigint(getattr(st, "st_ctime_ns", None)),
+                            inode=_safe_bigint(getattr(st, "st_ino", None)),
+                            dev=_safe_bigint(getattr(st, "st_dev", None)),
+                            nlink=_safe_bigint(getattr(st, "st_nlink", None)),
+                            extension=extension,
+                            media_type=media_type,
+                            state="active",
+                            stat_signature=sig,
+                            is_empty=(st.st_size == 0),
+                            last_seen_job_id=job_id,
+                            first_seen_at=now,
+                            last_seen_at=now,
+                        )
+                    )
+                    progress.discovered += 1
+                else:
+                    existing.last_seen_at = now
+                    existing.last_seen_job_id = job_id
+                    existing.state = "active"
+                    if existing.stat_signature != sig:
+                        existing.size_bytes = st.st_size
+                        existing.mtime_ns = _safe_bigint(st.st_mtime_ns)
+                        existing.ctime_ns = _safe_bigint(getattr(st, "st_ctime_ns", None))
+                        existing.inode = _safe_bigint(getattr(st, "st_ino", None))
+                        existing.dev = _safe_bigint(getattr(st, "st_dev", None))
+                        existing.nlink = _safe_bigint(getattr(st, "st_nlink", None))
+                        existing.stat_signature = sig
+                        existing.is_empty = st.st_size == 0
+                        existing.partial_hash = None
+                        existing.full_hash = None
+                        existing.hash_input_signature = None
+                    progress.discovered += 1
+            db.commit()
+
     try:
         for dir_path, files in safe_walk(resolved):
+            batch: list[tuple[str, os.stat_result, str, str]] = []
             for name, st in files:
                 checker.tick()
                 try:
@@ -247,7 +316,6 @@ def _discover_root(session_local, job_id: str, root: Root, checker: CooperativeC
                 except ValueError:
                     continue
                 seen_relative_paths.add(rel_path)
-                sig = stat_signature(st.st_size, st.st_mtime_ns)
                 extension = Path(name).suffix.lstrip(".").lower()
                 media_type = classify(extension)
                 if filters.media_types is not None and media_type not in filters.media_types:
@@ -256,53 +324,11 @@ def _discover_root(session_local, job_id: str, root: Root, checker: CooperativeC
                     continue
                 if filters.min_size_bytes is not None and st.st_size < filters.min_size_bytes:
                     continue
-                with session_local() as db:
-                    existing = (
-                        db.query(File)
-                        .filter(File.root_id == root.id, File.relative_path == rel_path)
-                        .first()
-                    )
-                    now = datetime.now(timezone.utc)
-                    if existing is None:
-                        db.add(
-                            File(
-                                root_id=root.id,
-                                relative_path=rel_path,
-                                size_bytes=st.st_size,
-                                mtime_ns=_safe_bigint(st.st_mtime_ns),
-                                ctime_ns=_safe_bigint(getattr(st, "st_ctime_ns", None)),
-                                inode=_safe_bigint(getattr(st, "st_ino", None)),
-                                dev=_safe_bigint(getattr(st, "st_dev", None)),
-                                nlink=_safe_bigint(getattr(st, "st_nlink", None)),
-                                extension=extension,
-                                media_type=media_type,
-                                state="active",
-                                stat_signature=sig,
-                                is_empty=(st.st_size == 0),
-                                last_seen_job_id=job_id,
-                                first_seen_at=now,
-                                last_seen_at=now,
-                            )
-                        )
-                        progress.discovered += 1
-                    else:
-                        existing.last_seen_at = now
-                        existing.last_seen_job_id = job_id
-                        existing.state = "active"
-                        if existing.stat_signature != sig:
-                            existing.size_bytes = st.st_size
-                            existing.mtime_ns = _safe_bigint(st.st_mtime_ns)
-                            existing.ctime_ns = _safe_bigint(getattr(st, "st_ctime_ns", None))
-                            existing.inode = _safe_bigint(getattr(st, "st_ino", None))
-                            existing.dev = _safe_bigint(getattr(st, "st_dev", None))
-                            existing.nlink = _safe_bigint(getattr(st, "st_nlink", None))
-                            existing.stat_signature = sig
-                            existing.is_empty = st.st_size == 0
-                            existing.partial_hash = None
-                            existing.full_hash = None
-                            existing.hash_input_signature = None
-                        progress.discovered += 1
-                    db.commit()
+                batch.append((rel_path, st, extension, media_type))
+                if len(batch) >= DISCOVER_COMMIT_BATCH:
+                    _flush_discover_batch(batch)
+                    batch = []
+            _flush_discover_batch(batch)
             progress.current_root = root.label
             _save_progress(session_local, job_id, progress)
     except JobStopped:
