@@ -1248,4 +1248,38 @@ Rate-Limits geprüft.
 ### Entwicklungsprotokoll (Fortsetzung 30)
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
-| 30.12.2026 | Sieben-Punkte-Liste, Punkt 6: GPU-Erkennung (NVDEC/VAAPI) fürs Video-Fingerprinting, Software-Fallback, Status-Endpunkt+UI, Dockerfile-ffmpeg-Austausch (GPL+nonfree, gepinnt+SHA256) | pytest 225/4 skipped (10 neue Tests), mypy/ruff clean, tsc+Build clean, Browser-E2E (Status-Karte) | Echter GPU-Speedtest steht beim Nutzer aus; Punkt 7 der Liste noch offen |
+| 30.12.2026 | Sieben-Punkte-Liste, Punkt 6: GPU-Erkennung (NVDEC/VAAPI) fürs Video-Fingerprinting, Software-Fallback, Status-Endpunkt+UI, Dockerfile-ffmpeg-Austausch (GPL+nonfree, gepinnt+SHA256) | pytest 225/4 skipped (10 neue Tests), mypy/ruff clean, tsc+Build clean, Browser-E2E (Status-Karte), **echte CI-Startprobe (Docker-Build + Healthcheck) grün** | Echter GPU-Speedtest steht beim Nutzer aus; Punkt 7 der Liste noch offen |
+
+## Sieben Erweiterungen, Punkt 7: abschließender Abgleich gegen Projektdateien (30.12.2026)
+
+Gezielter Nachtrags-Audit (kein kompletter Neuabgleich wie am 28.12.2026, sondern Fokus auf das,
+was in dieser Sieben-Punkte-Liste neu dazukam), geprüft gegen AGENTS.md Abschnitt 2 und docs/01–09:
+
+- **GPU-Ausnahme/ffmpeg-Download:** kein bestehendes "unverhandelbar" aus AGENTS.md widerspricht
+  ihr — GPU-Zugriff ist kein Sicherheits-, sondern ein Lizenz-/Supply-Chain-Thema; der neue externe
+  Build-Zeit-Download ist jetzt an vier Stellen offen benannt (Dockerfile-Kommentar,
+  `docker/README.md`, `docs/06_ROADMAP_UND_TESTS.md`, PROJEKTSTATUS.md oben) statt nur an einer.
+  "Externe Dienste standardmäßig aus" (AGENTS.md) bezieht sich auf Laufzeit-Integrationen
+  (TMDb/Jellyfin u. ä.), nicht auf einen Build-Zeit-Toolchain-Download — bewusst als andere
+  Kategorie eingeordnet, keine stille Umdeutung der Regel.
+- **Neue Endpunkte vs. Auth-Modell:** `GET /roots/{id}/content-type-hint` und
+  `GET /settings/gpu-status` nutzen beide `get_current_user` (nicht `require_admin`), konsistent
+  mit dem bestehenden `GET /cleanup/status` — beide rein lesend, keine Mutation, keine Secrets.
+- **docs/04 (API-Vertrag) und docs/06 (Roadmap):** beide Endpunkte bzw. die GPU-Erkennung waren
+  dort noch nicht nachgetragen — jetzt per "Nachtrag"/"Umgesetzt"-Absatz ergänzt, nach demselben
+  Muster wie die Quarantäne-Ausnahme vom 29.12.2026.
+- **docs/01/02/03/08 (Dateiendungen, Unraid-Vorlage, Fortschrittsbalken):** keine Textstellen
+  gefunden, die eine feste Endungsliste, eine feste Slot-Anzahl oder einen einzelnen
+  Gesamt-%-Wert als Soll festschreiben — keine Änderung nötig, bestehende Beschreibungen sind
+  bereits generisch genug.
+- Alle sechs umgesetzten Punkte sind in PROJEKTSTATUS.md mit eigenem Abschnitt + Entwicklungs-
+  protokoll-Zeile dokumentiert (siehe oben); keines als "fertig" markiert, ohne tatsächlich
+  getestet zu sein (Punkt 6 nennt den noch offenen echten GPU-Speedtest explizit).
+
+**Keine Befunde, die sofortiges Nachbessern erfordern** — nur Dokumentationslücken (behoben, s. o.).
+Damit ist die am 30.12.2026 begonnene Sieben-Punkte-Liste vollständig abgearbeitet.
+
+### Entwicklungsprotokoll (Fortsetzung 31)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 30.12.2026 | Sieben-Punkte-Liste, Punkt 7: gezielter Abgleich AGENTS.md/docs gegen die neuen Punkte 1–6, docs/04+docs/06 um fehlende Nachträge ergänzt | Manueller Abgleich, keine Code-Änderung | Sieben-Punkte-Liste komplett abgearbeitet; echter GPU-Speedtest bleibt beim Nutzer offen |

@@ -37,6 +37,19 @@ Alle Phasen sind geplant. Funktionsumfang stufenweise liefern, jeder Meilenstein
 
 **Umgesetzt 28.12.2026 (siehe PROJEKTSTATUS.md):** Eigenes Opt-in-Profil "fingerprint" mit Mehrband-Index für Bild/Video (pHash) und Sliding-Window für Audio (Chromaprint), Mindest-Score und Kandidatenbegrenzung je Verfahren, Ergebnis immer als Hinweis mit Score/Sampling-Parametern, nie als Beweis — per Browser-E2E bestätigt. Noch offen/bewusst nicht Teil dieser Umsetzung: Zeitversatzsuche bei Video, Crop-/Rotationstoleranz bei Bildern, persistenter Index, sowie die ergänzenden Bild-/Audioqualitätsindikatoren (Schärfe/Belichtung/LUFS) aus diesem Abschnitt.
 
+**Umgesetzt 30.12.2026 (siehe PROJEKTSTATUS.md, Nutzerwunsch):** Optionale
+Hardware-Beschleunigung (NVDEC/Nvidia, VAAPI/Intel-AMD) für die
+Video-Frame-Extraktion der Fingerprint-Stufe (`app/gpu_accel.py`), generisch
+erkannt (kein hartcodiertes Modell), nie Pflicht, mit echtem Testdecode statt
+reiner Gerätedatei-Prüfung und automatischem Software-Fallback pro Datei bei
+Fehlschlag. Erfordert dafür einen vom bisherigen Debian-`apt`-Paket
+abweichenden, gepinnten ffmpeg-Static-Build (GPL+nonfree statt des bisher
+schlanken Pakets, siehe `docker/Dockerfile`-Kommentar) — bewusste,
+dokumentierte Abweichung, kein stillschweigender Lizenzwechsel. Host-seitige
+Docker-GPU-Konfiguration (NVIDIA Container Toolkit bzw. `/dev/dri`) bleibt
+Aufgabe des Betreibers, nicht der App. Echter Geschwindigkeitsvergleich mit
+laufender Hardware steht noch aus (hier kein Entwicklungsrechner mit GPU).
+
 ## Phase E — Produktisierung und Langzeitbetrieb
 - Zeitplanung/Ausschlussfenster, Indexwartung, Cache-/Joblog-Limits, Benachrichtigung nur optional.
 - E2E-Test Browser, Performance-/Memory-Tests und Benchmarks mit Dateianzahlen 10k/100k; 1 Mio. synthetische Inventarzeilen optional. Metriken und Limits dokumentieren statt unbelegte Performanceversprechen.

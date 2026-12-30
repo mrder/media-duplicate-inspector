@@ -69,6 +69,16 @@ löscht. Neue, admin-only Routen: `POST /roots/{id}/cleanup-enable|disable`,
 `GET /cleanup/status`, `GET /groups/{id}/quarantine-plan`,
 `POST /groups/{id}/quarantine`.
 
+**Nachtrag 30.12.2026 — zwei rein lesende Endpunkte (Nutzerwunsch, siehe
+PROJEKTSTATUS.md):** `GET /roots/{id}/content-type-hint` (für alle
+angemeldeten Rollen) liefert eine reine Aggregations-Anzeige, welcher
+Medientyp unter einem Root laut bereits gescannter Dateien überwiegt —
+Hinweis, keine Automatik, kein Einfluss auf Scan-/Review-Logik.
+`GET /settings/gpu-status` (ebenfalls für alle Rollen) liefert den ehrlichen
+Erkennungsstatus der optionalen GPU-Beschleunigung fürs Video-Fingerprinting
+(siehe `app/gpu_accel.py`). Beide ohne Mutation, beide konsistent mit dem
+bestehenden Auth-Modell (analog zu `GET /cleanup/status`).
+
 ### Scan-Request (Beispieldaten)
 ```json
 {
