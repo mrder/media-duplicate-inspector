@@ -403,6 +403,17 @@ class QuarantineEntry(Base):
     """
 
     __tablename__ = "quarantine_entries"
+    __table_args__ = (
+        # Alle drei FK-Spalten tragen ondelete="CASCADE" (files/roots/groups),
+        # waren aber ohne eigenen Index — beim kaskadierenden Löschen eines
+        # Roots, einer Datei oder einer Gruppe hätte SQLite pro gelöschter
+        # Zeile einen vollen Tabellenscan auf quarantine_entries ausgeführt,
+        # genau wie zuvor bei group_members/matches (siehe ix_group_members_
+        # file_id, ix_matches_right_file_id).
+        Index("ix_quarantine_entries_file_id", "file_id"),
+        Index("ix_quarantine_entries_root_id", "root_id"),
+        Index("ix_quarantine_entries_group_id", "group_id"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     file_id: Mapped[str] = mapped_column(String(36), ForeignKey("files.id", ondelete="CASCADE"))
