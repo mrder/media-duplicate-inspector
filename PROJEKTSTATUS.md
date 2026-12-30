@@ -1136,3 +1136,19 @@ mypy/ruff clean. Browser-E2E in `mdi_e20` (echte Scan-Daten mit 2 Bilddateien): 
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
 | 30.12.2026 | Sieben-Punkte-Liste, Punkt 3: mehr erkannte Dateiendungen + neuer Root-Inhaltstyp-Hinweis (`/roots/{id}/content-type-hint`, reine Aggregation, keine Migration) | pytest 215/4 skipped (10 neue Tests), mypy/ruff clean, tsc+Build clean, Browser-E2E in `mdi_e20` (Badge sichtbar) | Punkte 4–7 der Liste noch offen |
+
+## Sieben Erweiterungen, Punkt 4: 3 weitere optionale Scan-Wurzel-Slots in der Unraid-Vorlage (30.12.2026, Nutzerwunsch)
+
+Rein additive Ergänzung: `unraid-templates/media-duplicate-inspector.xml` hatte bisher
+"Scan-Wurzel 2/3 (optional)" als leer vorausgefüllte Slots — jetzt zusätzlich "Scan-Wurzel 4/5/6
+(optional)", identisches Muster (`Target="/scan/wurzelN"`, `Mode="ro"`, `Required="false"`,
+`Display="advanced-hide"`). `unraid-templates/README.md` beschreibt weitere Freigaben bereits
+generisch über Unraids eigenes "Add another Path" (nennt keine festen Slot-Nummern) — kein
+Änderungsbedarf dort. Kein Code-/Backend-Risiko, keine Migration.
+
+**Tests:** XML-Wohlgeformtheit lokal geprüft (`xml.dom.minidom`), 6 "Scan-Wurzel"-Slots gezählt.
+
+### Entwicklungsprotokoll (Fortsetzung 28)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 30.12.2026 | Sieben-Punkte-Liste, Punkt 4: Unraid-Vorlage um 3 weitere optionale Scan-Wurzel-Slots (4/5/6) ergänzt | XML-Wohlgeformtheit geprüft, reine Vorlagenänderung | Punkte 5–7 der Liste noch offen |
