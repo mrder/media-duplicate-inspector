@@ -1152,3 +1152,21 @@ generisch über Unraids eigenes "Add another Path" (nennt keine festen Slot-Numm
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
 | 30.12.2026 | Sieben-Punkte-Liste, Punkt 4: Unraid-Vorlage um 3 weitere optionale Scan-Wurzel-Slots (4/5/6) ergänzt | XML-Wohlgeformtheit geprüft, reine Vorlagenänderung | Punkte 5–7 der Liste noch offen |
+
+## Sieben Erweiterungen, Punkt 5: bereits erledigt (29.12.2026, diese Sitzung nur verifiziert)
+
+Beim Umsetzen festgestellt: der "echte Gesamtfortschrittsbalken" war bereits am 29.12.2026 in
+einer früheren Sitzung gebaut und live (siehe oben, Abschnitt "Gesamtstatus-Leiste + Lebenszeichen
+für laufende Scans") — `OverallStageBar` + `PROFILE_STAGE_ORDER` in `ScansPage.tsx` zeigen pro
+Profil eine Kachel je Stufe, "abgeschlossen" wird korrekt aus der Position von `job.stage` in der
+festen, streng sequentiellen Stufenreihenfolge abgeleitet (kein Rückwärtslauf, keine übersprungenen
+Stufen im Worker, siehe `run_job_sync`), ganz ohne erfundene Gesamt-Prozentzahl. Die Sieben-Punkte-
+Planung hatte das beim Schreiben übersehen. Versuchsweise ein redundantes `completed_stages`-Feld
+im Backend ergänzt, dann wieder verworfen, da ungenutzt (kein Konsument im Frontend, reine
+Duplikation der bereits vorhandenen, korrekten Logik) — `scanner.py` ist dadurch unverändert
+gegenüber dem letzten Commit.
+
+### Entwicklungsprotokoll (Fortsetzung 29)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 30.12.2026 | Sieben-Punkte-Liste, Punkt 5: als bereits erledigt erkannt (29.12.2026 Vorarbeit), keine Code-Änderung nötig | `git diff` bestätigt scanner.py unverändert | Punkte 6–7 der Liste noch offen |
