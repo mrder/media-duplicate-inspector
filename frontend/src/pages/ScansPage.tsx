@@ -950,7 +950,7 @@ function JobsList({ jobs, canManage, onChanged }: { jobs: Job[]; canManage: bool
                         <button
                           className="btn btn-secondary btn-small"
                           disabled={busyId === job.id}
-                          title="Startet einen neuen Scan mit denselben Wurzeln, demselben Profil und denselben Filtern. Bereits verarbeitete Dateien werden dabei übersprungen, nicht erneut gelesen."
+                          title="Startet einen neuen Scan mit denselben Wurzeln, demselben Profil und denselben Filtern. Die Dateiliste wird dabei komplett neu erfasst (dauert wie beim ersten Mal) — erst danach werden Hashing, Metadaten und Namensabgleich für bereits unverändert erfasste Dateien übersprungen."
                           onClick={() => void restart(job)}
                         >
                           {busyId === job.id ? "Startet…" : "Erneut starten"}

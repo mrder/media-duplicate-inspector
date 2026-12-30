@@ -980,16 +980,33 @@ durch das Update unterbrochen) im Jobverlauf keine Möglichkeit, weiterzumachen 
 unterbrochenen Jobs ist technisch nicht möglich (der Worker-Prozess/-Thread ist mit dem
 Container-Neustart weg, siehe `recover_interrupted_jobs()`), aber ein **neuer** Scan mit
 denselben Parametern ist dank der bereits bestehenden Idempotenz (siehe Hash-/Metadaten-Stufen)
-genauso gut: bereits verarbeitete Dateien werden übersprungen, nicht erneut gelesen.
+genauso gut: bereits verarbeitete Dateien werden in den Hash-/Metadaten-/Namensabgleich-Stufen
+übersprungen, nicht erneut gelesen.
+
+**Korrektur (30.12.2026, nach echtem Test durch den Nutzer):** Die erste Formulierung oben
+("bereits verarbeitete Dateien werden übersprungen") war unvollständig und hat beim Nutzer den
+Eindruck erweckt, der komplette Scan würde quasi sofort fertig sein. Tatsächlich übersprungen
+wird nur das teure Pro-Datei-Lesen in den Stufen Hashing (`_hash_candidates`, Filter
+`partial_hash IS NULL`/`full_hash IS NULL`), Technische Metadaten (`_extract_metadata`, Filter
+auf `stat_signature`+Algorithmus-Version) und Namensabgleich (`_match_names`, Filter auf
+`match_input_signature`) — geprüft durch Lesen des jeweiligen SQL-Filters in `scanner.py`. Die
+**Discover-Stufe** (`_discover_root`) dagegen durchläuft bei jedem Lauf, auch beim "Erneut
+starten", immer wieder den kompletten Verzeichnisbaum und ruft für jede einzelne Datei `stat()`
+auf, ohne jede Abkürzung — bei ~127.000 Dateien ist das allein schon ein voller Durchlauf, der je
+nach Storage-Geschwindigkeit lange dauern kann, bevor die eigentlich schnellen Stufen überhaupt
+beginnen. Der Button startet also **keinen** Job, der sofort durchläuft, sondern einen, der die
+Dateiliste komplett neu aufbaut und erst danach von der Idempotenz der teuren Stufen profitiert.
+Tooltip entsprechend korrigiert.
 
 - `frontend/src/pages/ScansPage.tsx`: neuer Button "Erneut starten" für Jobs in den Zuständen
   `interrupted`, `failed`, `completed_with_errors`, `canceled` — liest `job.profile`,
   `job.roots[].root_id` und `job.filters` (alles bereits über `JobOut`/`GET /jobs` verfügbar)
   und ruft damit denselben `POST /jobs`-Endpunkt auf, den auch das normale "Scan starten"-Formular
-  nutzt. Tooltip erklärt explizit, dass bereits verarbeitete Dateien übersprungen werden statt
-  neu gelesen zu werden. Eigene Fehleranzeige, falls die ursprüngliche(n) Root(s) inzwischen
-  entfernt wurden (dann `job.roots` leer — vorab geprüft, kein Server-Roundtrip mit leerer
-  Root-Liste) oder deaktiviert sind (Server liefert in dem Fall bereits eine klare 409-Meldung).
+  nutzt. Tooltip erklärt (korrigierte Fassung), dass die Dateiliste komplett neu erfasst wird und
+  erst danach Hashing/Metadaten/Namensabgleich für unverändert erfasste Dateien übersprungen
+  werden. Eigene Fehleranzeige, falls die ursprüngliche(n) Root(s) inzwischen entfernt wurden
+  (dann `job.roots` leer — vorab geprüft, kein Server-Roundtrip mit leerer Root-Liste) oder
+  deaktiviert sind (Server liefert in dem Fall bereits eine klare 409-Meldung).
 - Keine Backend-Änderung nötig — alle benötigten Daten waren bereits über die bestehende API
   erreichbar, nur im Frontend bisher nicht zu einem Button zusammengeführt.
 - Verifiziert in frischem Scratch-Server (`mdi_e18`): synthetischer `interrupted`-Job-Datensatz
@@ -1001,4 +1018,4 @@ genauso gut: bereits verarbeitete Dateien werden übersprungen, nicht erneut gel
 ### Entwicklungsprotokoll (Fortsetzung 24)
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
-| 30.12.2026 | Neuer Button "Erneut starten" im Jobverlauf für `interrupted`/`failed`/`completed_with_errors`/`canceled`-Jobs — startet einen neuen Scan mit denselben Wurzeln/Profil/Filtern, keine Backend-Änderung nötig | tsc+Build clean, Browser-Verifikation im Scratch-Server mit synthetischem `interrupted`-Job (passend zum Nutzer-Screenshot): Button erscheint, neuer Job startet und läuft erfolgreich durch | Kein echtes "Fortsetzen" des exakt selben Jobs (technisch nicht möglich nach Prozess-Neustart) — nur ein neuer, aber dank Idempotenz nahezu gleich schneller Job; nicht an einem echten ~127.000-Dateien-Scan gegengeprüft |
+| 30.12.2026 | Neuer Button "Erneut starten" im Jobverlauf für `interrupted`/`failed`/`completed_with_errors`/`canceled`-Jobs — startet einen neuen Scan mit denselben Wurzeln/Profil/Filtern, keine Backend-Änderung nötig; Tooltip nach echtem Nutzertest korrigiert (Discover läuft immer komplett neu, nur Hash/Metadaten/Namensabgleich sind idempotent) | tsc+Build clean, Browser-Verifikation im Scratch-Server mit synthetischem `interrupted`-Job (passend zum Nutzer-Screenshot): Button erscheint, neuer Job startet und läuft erfolgreich durch | Kein echtes "Fortsetzen" des exakt selben Jobs (technisch nicht möglich nach Prozess-Neustart); Discover-Stufe (Verzeichnisbaum + stat() je Datei) ist NICHT idempotent und läuft bei ~127.000 Dateien jedes Mal komplett neu — das ist der tatsächliche Grund für "startet alles von vorne" aus Nutzersicht, nicht ein Bug in den Hash-/Metadaten-Stufen |
