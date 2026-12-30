@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -9,7 +10,9 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import get_db
+from app.gpu_accel import detect_gpu_capability
 from app.models import Setting, User
+from app.schemas import GpuStatusOut
 from app.security import get_current_user, require_admin
 
 router = APIRouter(prefix="/api/v1/settings", tags=["settings"])
@@ -88,3 +91,16 @@ def patch_settings(
             row.value_json = json.dumps(value)
     db.commit()
     return get_settings_values(db=db, _user=_admin)
+
+
+@router.get("/gpu-status", response_model=GpuStatusOut)
+def get_gpu_status(_user: User = Depends(get_current_user)) -> GpuStatusOut:
+    """Ehrlicher Klartext-Status der optionalen GPU-Erkennung fürs
+    Video-Fingerprinting (Nutzerwunsch 30.12.2026, app/gpu_accel.py) — nie
+    stillschweigend GPU-Nutzung behaupten, die nicht läuft. Für alle
+    angemeldeten Rollen lesbar, keine Mutation."""
+    accel_mode = os.environ.get("MDI_GPU_ACCEL", "auto").strip().lower()
+    cap = detect_gpu_capability(mode=accel_mode)
+    return GpuStatusOut(
+        accel_mode=accel_mode, available=cap.available, method=cap.method, detail=cap.detail
+    )

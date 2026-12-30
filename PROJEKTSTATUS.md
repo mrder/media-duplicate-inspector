@@ -1170,3 +1170,82 @@ gegenüber dem letzten Commit.
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
 | 30.12.2026 | Sieben-Punkte-Liste, Punkt 5: als bereits erledigt erkannt (29.12.2026 Vorarbeit), keine Code-Änderung nötig | `git diff` bestätigt scanner.py unverändert | Punkte 6–7 der Liste noch offen |
+
+## Sieben Erweiterungen, Punkt 6: GPU-Erkennung fürs Video-Fingerprinting (30.12.2026, Nutzerwunsch, Quadro P400)
+
+Rein optionale Hardware-Beschleunigung der perzeptuellen Video-Analyse (Profil "fingerprint"),
+generisch für beliebige Nvidia-/Intel-/AMD-Hardware, nie Pflicht, nie stillschweigend als aktiv
+behauptet (AGENTS.md: keine Vortäuschung). Die App kann Hardware-Zugriff weder selbst anfordern
+noch Treiber installieren — das bleibt host-seitige Docker-Konfiguration des Nutzers
+(NVIDIA Container Toolkit bzw. `/dev/dri`-Mapping, siehe `examples/compose.example.yml`).
+
+**Neues Modul `backend/app/gpu_accel.py`:** `detect_gpu_capability(mode)` prüft in drei Schritten
+— (1) `ffmpeg -hwaccels` listet `cuda`/`vaapi`, (2) passendes Gerät ist durchgereicht
+(`/dev/nvidia*` + lauffähiges `nvidia-smi` bzw. `/dev/dri/renderD*`), (3) ein echter, winziger
+Testdecode (synthetisches 1-Frame-Testbild per ffmpeg-`lavfi` erzeugt, kein mitgeliefertes Sample
+nötig, dann mit dem zu prüfenden `-hwaccel`-Flag wieder dekodiert) — erst wenn alle drei gelingen,
+gilt die Methode als `available`. Schritt 3 deckt den in der Praxis häufigen Fall ab, dass
+Gerätedateien zwar sichtbar sind, dem Container aber die passenden Treiberbibliotheken fehlen
+(unvollständiges GPU-Passthrough). `MDI_GPU_ACCEL` (`auto` [Default] | `off` | `nvdec` | `vaapi`)
+steuert das Verhalten; `off` überspringt jede Erkennung ganz ohne Subprozessaufruf.
+
+**Scanner-Integration** (`app/scanner.py::_extract_fingerprints`): Erkennung läuft einmal pro
+Stufenlauf (nicht pro Datei — der Testdecode kostet ~1s), das Ergebnis wird an
+`extract_video_fingerprint(..., hwaccel=...)` durchgereicht. Schlägt die Hwaccel-Extraktion für
+einen konkreten Frame fehl (Codec/Container von der GPU nicht unterstützt), versucht
+`fingerprint_extractor.py` automatisch denselben Frame ohne `-hwaccel` erneut (Software-Fallback) —
+nie als harten Scan-Fehler zählen, solange der Software-Pfad gelingt.
+
+**Status sichtbar gemacht** (Ehrlichkeit, wie beim Quarantäne-Status): neuer Endpunkt
+`GET /api/v1/settings/gpu-status` (`routers/settings.py`, für alle angemeldeten Rollen lesbar)
+liefert `{accel_mode, available, method, detail}`. Einstellungen-Seite (`SettingsPage.tsx`, neue
+`GpuStatusCard`) zeigt das als Klartext: "Keine GPU-Beschleunigung erkannt — reine
+Software-Verarbeitung" bzw. "NVDEC (Nvidia)/VAAPI (Intel/AMD) erkannt und aktiv", nie
+stillschweigend GPU-Nutzung behaupten, die nicht läuft.
+
+**Docker/Compose:** `docker/Dockerfile` installiert `ffmpeg`/`ffprobe` nicht mehr aus Debians
+`apt-get`-Paket (hat zwar VAAPI, aber kein NVDEC/CUDA — Debian baut ohne die unfreien
+nv-codec-headers, für die Quadro P400 des Nutzers reicht das nicht), sondern lädt einen
+gepinnten, per SHA256 geprüften Static-Build von FFmpeg-Builds/FFmpeg-Builds (vormals
+BtbN/FFmpeg-Builds, stabiler `n9.1`-Versionstag, nicht der rollierende `latest`/`master`-Build) mit
+NVDEC- UND VAAPI-Unterstützung herunter; eine Prüfsummen-Abweichung lässt den Image-Build
+kontrolliert fehlschlagen. **Lizenzhinweis:** diese `-gpl`-Variante ist GPL+nonfree
+(patentbehaftete Codecs, nicht-freie Bestandteile) statt des bisherigen schlanken Debian-Pakets —
+bewusste, hier offen benannte Abweichung für Hardware-Decoding-Unterstützung.
+`libchromaprint-tools` (fpcalc) bleibt unverändert aus Debian. `examples/compose.example.yml`
+bekommt zwei auskommentierte, dokumentierte Blöcke (Nvidia über
+`deploy.resources.reservations.devices`, Intel/AMD über `/dev/dri`-Mapping) sowie eine
+auskommentierte `MDI_GPU_ACCEL`-Zeile; bestehendes Hardening (`cap_drop: ALL`,
+`no-new-privileges`, `read_only: true`) bleibt unverändert, Geräte-Passthrough braucht keine
+Zusatz-Capabilities. `docker/README.md` entsprechend aktualisiert (auch der veraltete Hinweis
+"Docker-Build nie getestet" — die CI-Pipeline baut und startet den Container inzwischen bei jedem
+Push wirklich, das war beim letzten Mal übersehen).
+
+**Tests:** `backend/tests/test_gpu_accel.py` (neu, 7 Fälle: `off`-Modus ruft nie subprocess auf,
+kein ffmpeg gefunden, ffmpeg ohne passende Hwaccel-Methode, Methode gelistet aber kein Gerät,
+Gerät vorhanden aber Testdecode schlägt fehl, voller Erfolgspfad, echter ungemockter Aufruf auf
+diesem GPU-losen Entwicklungsrechner — muss sauber `available=False` liefern); zwei neue Tests in
+`test_fingerprint_extractor.py`/`test_scanner_fingerprint.py` (Software-Fallback bei
+fehlgeschlagenem Hwaccel-Frame, Verdrahtungstest dass die erkannte Methode tatsächlich an
+`extract_video_fingerprint` durchgereicht wird, Job mit `MDI_GPU_ACCEL=off` schließt normal ab).
+Volle Suite 225/4 skipped grün, mypy/ruff clean, tsc+Build clean. Browser-E2E in `mdi_e20`:
+GPU-Status-Karte zeigt korrekt "Inaktiv — Keine GPU-Beschleunigung erkannt" mit ehrlichem
+Detailtext (kein ffmpeg auf diesem Windows-Entwicklungsrechner).
+
+**Nebenbefund, sofort behoben:** `tests/conftest.py`'s `app_env`-Fixture rief
+`Base.metadata.create_all()` auf, bevor `app.models` irgendwo importiert war — funktionierte nur,
+weil die volle Testsuite vorher andere Dateien einsammelt, die `app.models` modulweit importieren.
+Eine Testdatei mit ausschließlich funktionsinternen Modell-Imports schlug isoliert mit
+"no such table" fehl (reproduziert beim gezielten Testen der neuen GPU-Tests). Fix: expliziter
+`import app.models` in der Fixture vor `create_all`.
+
+**Noch offen / vom Nutzer selbst zu verifizieren:** ein echter Geschwindigkeitsvergleich mit
+laufender Nvidia-Hardware (Quadro P400) auf dem Server des Nutzers mit echten Daten — hier gibt es
+keine Nvidia-GPU, daher wurde nur der korrekte, sichere Fallback verifiziert (`available=False`
+ohne Exception). Kein Lasttest des neuen Dockerfile-Downloads unter echter Netzwerklast/Registry-
+Rate-Limits geprüft.
+
+### Entwicklungsprotokoll (Fortsetzung 30)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 30.12.2026 | Sieben-Punkte-Liste, Punkt 6: GPU-Erkennung (NVDEC/VAAPI) fürs Video-Fingerprinting, Software-Fallback, Status-Endpunkt+UI, Dockerfile-ffmpeg-Austausch (GPL+nonfree, gepinnt+SHA256) | pytest 225/4 skipped (10 neue Tests), mypy/ruff clean, tsc+Build clean, Browser-E2E (Status-Karte) | Echter GPU-Speedtest steht beim Nutzer aus; Punkt 7 der Liste noch offen |

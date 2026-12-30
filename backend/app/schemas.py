@@ -462,6 +462,17 @@ class CleanupStatusOut(BaseModel):
     quarantine_dir: str | None
 
 
+class GpuStatusOut(BaseModel):
+    """Ehrlicher Klartext-Status der optionalen GPU-Erkennung fürs Video-
+    Fingerprinting (siehe app/gpu_accel.py). `method` ist `null`, solange
+    keine Hardware-Beschleunigung läuft — dann verarbeitet die App rein per
+    Software weiter, niemals ein harter Fehler."""
+    accel_mode: str
+    available: bool
+    method: str | None
+    detail: str
+
+
 class RootContentTypeHintOut(BaseModel):
     """Rein informativer Hinweis, kein Automatismus: welcher Medientyp unter
     diesem Root laut bereits gescannten Dateien überwiegt. `dominant` ist

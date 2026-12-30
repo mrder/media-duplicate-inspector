@@ -34,6 +34,7 @@ from app.fingerprint_extractor import (
 )
 from app.fingerprint_matcher import ALGORITHM_VERSION as FP_MATCH_VERSION
 from app.fingerprint_matcher import band_keys, evaluate_audio_pair, evaluate_image_pair, evaluate_video_pair
+from app.gpu_accel import FFMPEG_HWACCEL_NAME, detect_gpu_capability
 from app.hashing import HashError, compute_full_hash, compute_partial_hash, stat_signature
 from app.media_type import classify
 from app.metadata_extractor import ALGORITHM_VERSION, MediaResult, extract_image, extract_video_audio
@@ -627,6 +628,13 @@ def _extract_fingerprints(session_local, job_id: str, checker: CooperativeChecke
     """
     settings = get_settings()
     scan = settings.scan
+    # GPU-Erkennung (Nutzerwunsch 30.12.2026, app/gpu_accel.py): einmal pro
+    # Stufenlauf, nicht pro Datei (der Testdecode kostet ~1s). Rein optional —
+    # schlägt die Hwaccel-Nutzung für eine konkrete Datei fehl, greift
+    # automatisch der Software-Fallback in fingerprint_extractor.py.
+    gpu_capability = detect_gpu_capability()
+    hwaccel = FFMPEG_HWACCEL_NAME[gpu_capability.method] if gpu_capability.available and gpu_capability.method else None
+    logger.info("Fingerprint-Stufe: GPU-Beschleunigung %s", gpu_capability.detail)
 
     with session_local() as db:
         candidates = (
@@ -673,6 +681,7 @@ def _extract_fingerprints(session_local, job_id: str, checker: CooperativeChecke
                         scan.fingerprint_video_frame_count,
                         scan.fingerprint_frame_timeout_seconds,
                         scan.fingerprint_min_frame_stddev,
+                        hwaccel,
                     )
             except Exception as exc:  # noqa: BLE001 - Extraktor darf Job nie abbrechen
                 _log_error(db, job_id, f.root_id, f.relative_path, "fingerprint", "fingerprint_error", str(exc))

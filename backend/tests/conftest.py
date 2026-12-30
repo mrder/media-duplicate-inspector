@@ -33,6 +33,15 @@ def app_env(tmp_path, monkeypatch):
     db.reset_engine_cache()
     from app.db import Base, get_engine
 
+    # app.models muss hier (nicht erst in einzelnen Testdateien) importiert
+    # sein, damit alle ORM-Klassen bei Base registriert sind, bevor
+    # create_all läuft - sonst legt create_all nur die Tabellen an, deren
+    # Modul bereits an anderer Stelle geladen wurde (in der vollen Suite
+    # durch frühere Testdateien meist schon der Fall, lässt aber eine
+    # einzelne Testdatei ohne modulweiten app.models-Import mit
+    # "no such table" fehlschlagen).
+    import app.models  # noqa: F401
+
     Base.metadata.create_all(bind=get_engine())
 
     yield {"data_dir": data_dir, "scan_base": scan_base}

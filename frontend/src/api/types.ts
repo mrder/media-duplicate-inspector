@@ -25,6 +25,13 @@ export interface CleanupStatus {
   quarantine_dir: string | null;
 }
 
+export interface GpuStatus {
+  accel_mode: string;
+  available: boolean;
+  method: "nvdec" | "vaapi" | null;
+  detail: string;
+}
+
 export interface RootContentTypeHint {
   dominant: string | null;
   counts: Record<string, number>;

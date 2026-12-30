@@ -114,6 +114,41 @@ def test_extract_video_fingerprint_samples_frames_and_skips_solid_ones(tmp_path,
     assert all(fh.phash_hex for fh in result.frame_hashes)
 
 
+def test_extract_video_fingerprint_falls_back_to_software_when_hwaccel_fails(tmp_path, monkeypatch):
+    """GPU-Erkennung (Nutzerwunsch 30.12.2026): schlägt der Hwaccel-Aufruf für
+    einen Frame fehl (z. B. Codec von der GPU nicht unterstützt), muss
+    automatisch ohne `-hwaccel` erneut versucht werden — nie als Jobfehler
+    zählen, solange der Software-Pfad funktioniert."""
+    calls: list[list[str]] = []
+
+    def _fake_run(cmd, capture_output, timeout, check):
+        calls.append(cmd)
+
+        class FakeProc:
+            stdout = b""
+            stderr = b""
+
+        proc = FakeProc()
+        if "-hwaccel" in cmd:
+            proc.returncode = 1  # GPU-Pfad schlägt fehl
+        else:
+            proc.returncode = 0
+            _make_jpeg(cmd[-1], size=(64, 64), noise=True)
+        return proc
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    result = extract_video_fingerprint(
+        tmp_path / "video.mkv", duration_ms=60_000, frame_count=2,
+        frame_timeout_s=5, min_frame_stddev=4.0, hwaccel="cuda",
+    )
+    assert result.status == "ok"
+    assert len(result.frame_hashes) == 2
+    # Pro Frame zwei Aufrufe: erst der gescheiterte Hwaccel-Versuch, dann der
+    # erfolgreiche Software-Fallback.
+    assert len(calls) == 4
+    assert sum(1 for c in calls if "-hwaccel" in c) == 2
+
+
 def test_extract_audio_fingerprint_parses_raw_json(tmp_path, monkeypatch):
     fake_payload = json.dumps({"duration": 123.4, "fingerprint": [11, 22, 33, 44]}).encode("utf-8")
 

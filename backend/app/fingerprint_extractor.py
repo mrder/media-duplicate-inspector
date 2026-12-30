@@ -87,11 +87,12 @@ def _is_near_solid(path: Path, min_stddev: float) -> bool:
 
 
 def _extract_one_frame(
-    video_path: Path, out_path: Path, t_seconds: float, timeout_s: int
+    video_path: Path, out_path: Path, t_seconds: float, timeout_s: int, hwaccel: str | None = None
 ) -> tuple[bool, str | None]:
-    cmd = [
-        "ffmpeg",
-        "-v", "error",
+    cmd = ["ffmpeg", "-v", "error"]
+    if hwaccel:
+        cmd += ["-hwaccel", hwaccel]
+    cmd += [
         "-ss", f"{t_seconds:.3f}",
         "-i", str(video_path),
         "-frames:v", "1",
@@ -121,6 +122,7 @@ def extract_video_fingerprint(
     frame_count: int,
     frame_timeout_s: int,
     min_frame_stddev: float,
+    hwaccel: str | None = None,
 ) -> FingerprintResult:
     if os.path.islink(path):
         return _error("video", "Symlink wird nicht geöffnet")
@@ -139,7 +141,14 @@ def extract_video_fingerprint(
     with tempfile.TemporaryDirectory(prefix="mdi_fp_") as tmp_dir:
         for idx, t_s in enumerate(timestamps_s):
             out_path = Path(tmp_dir) / f"frame_{idx:03d}.jpg"
-            ok, err = _extract_one_frame(path, out_path, t_s, frame_timeout_s)
+            ok, err = _extract_one_frame(path, out_path, t_s, frame_timeout_s, hwaccel)
+            if not ok and hwaccel:
+                # Automatischer Software-Fallback (Nutzerwunsch 30.12.2026,
+                # GPU-Erkennung): Hwaccel kann für einzelne Dateien/Codecs
+                # scheitern, obwohl die Erkennung grundsätzlich positiv war
+                # (app/gpu_accel.py) — nie als harten Scan-Fehler zählen,
+                # einfach den langsameren Software-Pfad für diesen Frame nutzen.
+                ok, err = _extract_one_frame(path, out_path, t_s, frame_timeout_s, None)
             if not ok:
                 last_error = err
                 continue

@@ -59,18 +59,25 @@ ist in `.gitignore` ausgeschlossen (enthält DB/Secrets/Testdateien).
 ## Bekannter Stand / Einschränkung
 
 Der Docker-Build und -Startprobe (`docker build` / `docker compose up`)
-wurden **in dieser Entwicklungsumgebung nicht ausgeführt**: Hier steht
+werden **in dieser Entwicklungsumgebung nicht ausgeführt**: Hier steht
 keine Docker-CLI zur Verfügung (`docker --version` → command not
-found). Dockerfile und Compose-Dateien wurden sorgfältig gegen die
-tatsächliche Backend-/Frontend-Struktur und die getesteten
-Abhängigkeitsversionen geprüft, aber ein echter Build/Start auf einem
-Docker-fähigen Host (z. B. dem Unraid-Server oder einer lokalen Docker-
-Installation) steht noch aus und sollte vor einem Release nachgeholt
-werden. Siehe PROJEKTSTATUS.md.
+found). Seit der CI-Pipeline (`.github/workflows/docker-publish.yml`,
+Job "Docker-Image veröffentlichen") baut und startet aber GitHub Actions
+bei jedem Push auf `backend/**`, `frontend/**` oder `docker/**` einen
+echten Container samt Healthcheck-Probe — das ist die tatsächliche
+Build-/Startverifikation, nicht nur eine Prüfung "am Papier".
 
-Seit Phase B, Slice 1 installiert die Runtime-Stage zusätzlich
-`ffmpeg` (liefert `ffprobe`, für die technische Metadatenextraktion aus
-Video-/Audiodateien) über `apt-get`. Das vergrößert das Image spürbar
-und wurde — wie der restliche Build — nicht auf einem echten Docker-
-Host getestet. Beim nächsten Update auf dem Server unbedingt die
-GitHub-Actions-Build-Logs bzw. den ersten Containerstart prüfen.
+Seit Phase B, Slice 1 braucht die Runtime-Stage `ffmpeg`/`ffprobe` (für
+die technische Metadatenextraktion aus Video-/Audiodateien) sowie
+`libchromaprint-tools` (`fpcalc`, Phase D Audio-Fingerprints).
+`libchromaprint-tools` kommt weiterhin per `apt-get` aus Debian. `ffmpeg`/
+`ffprobe` selbst sind seit 30.12.2026 (GPU-Erkennung fürs Video-
+Fingerprinting, siehe PROJEKTSTATUS.md und `app/gpu_accel.py`) **nicht**
+mehr das Debian-Paket, sondern ein gepinnter, per SHA256 geprüfter
+Static-Build von FFmpeg-Builds/FFmpeg-Builds (vormals BtbN/FFmpeg-Builds)
+mit NVDEC- und VAAPI-Unterstützung — Debians eigenes Paket hat zwar VAAPI,
+aber kein NVDEC/CUDA. **Lizenzhinweis:** diese Variante ist GPL+nonfree
+(patentbehaftete Codecs, nicht-freie Bestandteile), nicht mehr das
+schlanke Debian-Paket — bewusste Abweichung, siehe Kommentar im
+Dockerfile. Build-URL und Prüfsumme sind als `ARG` im Dockerfile fest
+verdrahtet; eine Abweichung lässt den Image-Build kontrolliert fehlschlagen.

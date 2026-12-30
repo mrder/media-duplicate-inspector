@@ -209,3 +209,74 @@ def test_fingerprint_profile_requires_metadata_stage_for_video_duration(app_env)
         fp = db.query(Fingerprint).first()
         assert fp is not None
         assert fp.status == "error"
+
+
+def test_fingerprint_profile_with_gpu_accel_off_still_completes(app_env, monkeypatch):
+    """MDI_GPU_ACCEL=off (Nutzerwunsch 30.12.2026, app/gpu_accel.py) muss die
+    Fingerprint-Stufe unverändert laufen lassen (reiner Software-Pfad, wie
+    ohnehin auf jedem Rechner ohne erkannte GPU) statt den Job zu stören."""
+    from app.db import get_sessionmaker
+    from app.models import Fingerprint
+    from app.scanner import run_job_sync
+
+    monkeypatch.setenv("MDI_GPU_ACCEL", "off")
+    scan_base = app_env["scan_base"]
+    root_dir = scan_base / "bilder"
+    root_dir.mkdir()
+    _draw_motif((120, 120)).save(root_dir / "bild.jpg", "JPEG", quality=95)
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = _make_root_row(db, "Bilder", root_dir)
+        job = _make_job(db, [root.id])
+        job_id = job.id
+
+    run_job_sync(job_id)
+
+    with session_local() as db:
+        from app.models import Job
+
+        job = db.get(Job, job_id)
+        assert job.state == "completed"
+        fp = db.query(Fingerprint).first()
+        assert fp is not None
+        assert fp.status == "ok"
+
+
+def test_fingerprint_profile_passes_detected_hwaccel_to_video_extractor(app_env, monkeypatch):
+    """Verdrahtungstest: meldet die GPU-Erkennung eine verfügbare Methode, muss
+    `_extract_fingerprints` genau deren ffmpeg-Namen an
+    `extract_video_fingerprint` durchreichen (app/scanner.py)."""
+    import app.scanner as scanner_module
+    from app.db import get_sessionmaker
+    from app.gpu_accel import GpuCapability
+    from app.scanner import run_job_sync
+
+    monkeypatch.setattr(
+        scanner_module,
+        "detect_gpu_capability",
+        lambda: GpuCapability(available=True, method="vaapi", detail="Test"),
+    )
+    seen_hwaccel: list[str | None] = []
+    original = scanner_module.extract_video_fingerprint
+
+    def _spy(path, duration_ms, frame_count, frame_timeout_s, min_frame_stddev, hwaccel=None):
+        seen_hwaccel.append(hwaccel)
+        return original(path, duration_ms, frame_count, frame_timeout_s, min_frame_stddev, hwaccel)
+
+    monkeypatch.setattr(scanner_module, "extract_video_fingerprint", _spy)
+
+    scan_base = app_env["scan_base"]
+    root_dir = scan_base / "videos"
+    root_dir.mkdir()
+    (root_dir / "clip.mkv").write_bytes(b"not a real video" * 100)
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = _make_root_row(db, "Videos", root_dir)
+        job = _make_job(db, [root.id])
+        job_id = job.id
+
+    run_job_sync(job_id)
+
+    assert seen_hwaccel == ["vaapi"]

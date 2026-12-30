@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../api/client";
-import type { AppSettings, CleanupStatus, MaintenanceRunResult, MaintenanceStatus, TmdbSettings, User } from "../api/types";
+import type { AppSettings, CleanupStatus, GpuStatus, MaintenanceRunResult, MaintenanceStatus, TmdbSettings, User } from "../api/types";
 import { ErrorBanner, LoadingState } from "../components/Feedback";
 import { NOTIFY_STORAGE_KEY } from "../components/JobNotificationWatcher";
 import { useAuth } from "../context/AuthContext";
@@ -448,6 +448,45 @@ function MaintenanceSettingsCard() {
   );
 }
 
+const GPU_METHOD_LABELS: Record<string, string> = { nvdec: "NVDEC (Nvidia)", vaapi: "VAAPI (Intel/AMD)" };
+
+function GpuStatusCard() {
+  const query = useQuery({
+    queryKey: ["gpu-status"],
+    queryFn: () => api.get<GpuStatus>("/settings/gpu-status"),
+  });
+  const gpu = query.data;
+
+  return (
+    <div className="card">
+      <p className="section-title">
+        GPU-Beschleunigung (Video-Fingerprinting)
+        <span
+          className="faint"
+          style={{ marginLeft: 4, cursor: "help" }}
+          title="Rein optionale Beschleunigung der perzeptuellen Video-Analyse (Profil 'fingerprint') per NVDEC/Nvidia oder VAAPI/Intel-AMD. Muss host-seitig per Docker durchgereicht werden (siehe examples/compose.example.yml) — die App kann das nicht selbst anfordern. Schlägt die Nutzung für eine Datei fehl, läuft die Analyse automatisch per Software weiter, nie als Fehler gezählt."
+        >
+          ⓘ
+        </span>
+      </p>
+      {query.isLoading && <p className="muted">Lädt…</p>}
+      {gpu && (
+        <>
+          <p>
+            <span className={`badge ${gpu.available ? "ok" : ""}`}>{gpu.available ? "Aktiv" : "Inaktiv"}</span>{" "}
+            {gpu.available && gpu.method
+              ? `${GPU_METHOD_LABELS[gpu.method] ?? gpu.method} erkannt und aktiv`
+              : "Keine GPU-Beschleunigung erkannt — reine Software-Verarbeitung"}
+          </p>
+          <p className="faint">
+            Modus: {gpu.accel_mode} · {gpu.detail}
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
 export default function SettingsPage() {
   const { user } = useAuth();
   const cleanupStatusQuery = useQuery({
@@ -479,6 +518,8 @@ export default function SettingsPage() {
           )}
         </p>
       </div>
+
+      <GpuStatusCard />
 
       <NotificationSettings />
 

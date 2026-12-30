@@ -36,11 +36,43 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     MDI_FRONTEND_DIST=/app/frontend_dist \
     MDI_COOKIE_SECURE=1
 
-# ffmpeg (liefert ffprobe) für die technische Metadatenextraktion (Phase B,
-# Slice 1) sowie libchromaprint-tools (liefert fpcalc) für die Audio-
-# Fingerprints (Phase D); --no-install-recommends hält das Image schlank.
+# libchromaprint-tools (liefert fpcalc) für die Audio-Fingerprints
+# (Phase D); --no-install-recommends hält das Image schlank. ca-certificates
+# wird für den folgenden HTTPS-Download gebraucht und bleibt danach
+# installiert (TLS-Verifikation anderer HTTPS-Aufrufe).
 RUN apt-get update \
-    && apt-get install --no-install-recommends -y ffmpeg libchromaprint-tools \
+    && apt-get install --no-install-recommends -y libchromaprint-tools ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# ffmpeg/ffprobe: gepinnter, per SHA256 geprüfter Static-Build mit NVDEC- UND
+# VAAPI-Unterstützung (Nutzerwunsch 30.12.2026, siehe app/gpu_accel.py).
+# Bewusste Abweichung von "nur Debian-Pakete": Debians eigenes ffmpeg-Paket
+# ist zwar mit VAAPI kompiliert, aber OHNE NVDEC/CUDA (Debian baut ohne die
+# unfreien nv-codec-headers) — für Nvidia-GPUs reicht das Debian-Paket nicht.
+# Quelle: FFmpeg-Builds/FFmpeg-Builds (vormals BtbN/FFmpeg-Builds), ein
+# etablierter, verbreiteter Anbieter statischer ffmpeg-Builds; hier bewusst
+# der stabile "n9.1"-Versionstag, nicht der rollierende "latest"/"master"-
+# Build, damit Build-URL und Prüfsumme dauerhaft gültig bleiben.
+# **Lizenzhinweis:** "-gpl"-Variante = GPL+nonfree (patentbehaftete Codecs,
+# nicht-freie Bestandteile) statt des bisherigen schlanken Debian-Pakets —
+# bewusst in Kauf genommen für Hardware-Decoding-Unterstützung, siehe
+# PROJEKTSTATUS.md. Prüfsumme ist fest verdrahtet; eine Abweichung lässt den
+# Build kontrolliert fehlschlagen (sha256sum -c), nie eine unverifizierte
+# Binärdatei stillschweigend verwenden.
+ARG FFMPEG_BUILD_URL=https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-29-12-42/ffmpeg-n9.1-69-g8cae55430e-linux64-gpl-9.1.tar.xz
+ARG FFMPEG_BUILD_SHA256=ad0c9e2a015ce1643316ed990c4cf0dc1218ef2b5608047697c0fee842bc3f7c
+
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y curl xz-utils \
+    && curl -fsSL -o /tmp/ffmpeg.tar.xz "${FFMPEG_BUILD_URL}" \
+    && echo "${FFMPEG_BUILD_SHA256}  /tmp/ffmpeg.tar.xz" | sha256sum -c - \
+    && mkdir -p /tmp/ffmpeg-extract \
+    && tar -xJf /tmp/ffmpeg.tar.xz -C /tmp/ffmpeg-extract --strip-components=1 \
+    && install -m 755 /tmp/ffmpeg-extract/bin/ffmpeg /usr/local/bin/ffmpeg \
+    && install -m 755 /tmp/ffmpeg-extract/bin/ffprobe /usr/local/bin/ffprobe \
+    && rm -rf /tmp/ffmpeg.tar.xz /tmp/ffmpeg-extract \
+    && apt-get purge -y curl xz-utils \
+    && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
