@@ -7,6 +7,7 @@ import type {
   DiscoveredRoot,
   Job,
   JobProgress,
+  RootContentTypeHint,
   RootInfo,
   ScanErrorEntry,
   Schedule,
@@ -293,6 +294,33 @@ function NewRootForm({ onCreated }: { onCreated: () => void }) {
   );
 }
 
+const CONTENT_TYPE_LABELS: Record<string, string> = {
+  video: "Video-Dateien",
+  image: "Bild-Dateien",
+  audio: "Audio-Dateien",
+  other: "sonstige Dateien",
+  mixed: "gemischte Inhalte",
+};
+
+function ContentTypeHintBadge({ rootId }: { rootId: string }) {
+  const query = useQuery({
+    queryKey: ["root-content-type-hint", rootId],
+    queryFn: () => api.get<RootContentTypeHint>(`/roots/${rootId}/content-type-hint`),
+  });
+  const hint = query.data;
+  if (!hint || hint.sample_size === 0 || !hint.dominant) return null;
+  const label = CONTENT_TYPE_LABELS[hint.dominant] ?? hint.dominant;
+  return (
+    <div
+      className="faint"
+      style={{ marginTop: 2 }}
+      title={`Basiert auf ${hint.sample_size} bereits indexierten Dateien — reiner Hinweis, keine Automatik.`}
+    >
+      überwiegend {label} erkannt
+    </div>
+  );
+}
+
 function RootsTable({
   roots,
   canManage,
@@ -475,6 +503,7 @@ function RootsTable({
                         Bearbeiten
                       </button>
                     )}
+                    <ContentTypeHintBadge rootId={r.id} />
                   </td>
                   <td className="path" title={r.container_path}>
                     {r.container_path}

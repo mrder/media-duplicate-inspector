@@ -462,6 +462,17 @@ class CleanupStatusOut(BaseModel):
     quarantine_dir: str | None
 
 
+class RootContentTypeHintOut(BaseModel):
+    """Rein informativer Hinweis, kein Automatismus: welcher Medientyp unter
+    diesem Root laut bereits gescannten Dateien überwiegt. `dominant` ist
+    `null`, solange noch keine Datei indexiert ist, und `"mixed"`, wenn kein
+    Typ klar überwiegt (siehe media_type.py::classify)."""
+
+    dominant: str | None
+    counts: dict[str, int]
+    sample_size: int
+
+
 class QuarantinePlanItemOut(BaseModel):
     file_id: str
     relative_path: str

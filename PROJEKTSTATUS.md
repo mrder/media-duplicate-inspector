@@ -1108,3 +1108,31 @@ nicht behoben, da beide Dialoge ohnehin schließbar bleiben.
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
 | 30.12.2026 | Sieben-Punkte-Liste, Punkt 1+2: Fingerprint-Score als `%`-Spalte, Vergleichsbild-Popup (Großbild + Side-by-side) über neuen `size`-Parameter auf `/files/{id}/thumbnail` | pytest (neue Thumbnail-/Files-Tests grün), tsc+Build clean, Browser-E2E in `mdi_e20` mit echter Duplikatgruppe (Großbild + Nebeneinander visuell bestätigt) | Escape schließt beide Overlays gleichzeitig statt nacheinander (kosmetisch); Punkte 3–7 der Liste noch offen |
+
+## Sieben Erweiterungen, Punkt 3: Ordner-/Dateitypen-Erkennung (30.12.2026, Nutzerwunsch)
+
+Zwei Teile wie vom Nutzer per Rückfrage bestätigt ("Beides"):
+
+- `media_type.py`: `VIDEO_EXT`/`IMAGE_EXT`/`AUDIO_EXT` um gängige, bisher fehlende Endungen
+  erweitert (`3gp`, `mts`, `m2v`, `vob`, `ogv` bei Video; `cr3`, `arw`, `dng`, `orf`, `rw2`,
+  `avif`, `jxl` bei Bild; `aiff`, `aif`, `dsf`, `mka` bei Audio). Reine Datenerweiterung, wirkt
+  erst bei der nächsten Discover-Erfassung der jeweiligen Datei (wie bei jeder
+  Endungslisten-Änderung).
+- Neuer, rein lesender Endpunkt `GET /api/v1/roots/{id}/content-type-hint`
+  (`routers/roots.py`): aggregiert `File.media_type` für aktive Dateien dieses Roots,
+  liefert `{dominant, counts, sample_size}` (`dominant` ist `null` ohne Dateien, `"mixed"` ohne
+  klare Mehrheit). Keine Migration — reine Aggregation zur Anzeigezeit, kein Einfluss auf
+  Scan-/Review-Logik. Frontend (`ScansPage.tsx`, `RootsTable`): neue `ContentTypeHintBadge`
+  zeigt unterhalb des Root-Labels einen Hinweistext ("überwiegend Bild-Dateien erkannt"), nur
+  wenn mindestens eine Datei indexiert ist — reiner Hinweis, keine Automatik.
+
+**Tests:** `backend/tests/test_media_type.py` (neu, Endungs-Klassifikation), `backend/tests/
+test_api_root_content_type_hint.py` (neu, 5 Fälle: leerer Root, eindeutige Mehrheit, kein
+Mehrheitstyp, inaktive Dateien zählen nicht, unbekannter Root → 404) — volle Suite 215/4 grün,
+mypy/ruff clean. Browser-E2E in `mdi_e20` (echte Scan-Daten mit 2 Bilddateien): Badge
+"überwiegend Bild-Dateien erkannt" korrekt sichtbar unter dem Root-Label.
+
+### Entwicklungsprotokoll (Fortsetzung 27)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 30.12.2026 | Sieben-Punkte-Liste, Punkt 3: mehr erkannte Dateiendungen + neuer Root-Inhaltstyp-Hinweis (`/roots/{id}/content-type-hint`, reine Aggregation, keine Migration) | pytest 215/4 skipped (10 neue Tests), mypy/ruff clean, tsc+Build clean, Browser-E2E in `mdi_e20` (Badge sichtbar) | Punkte 4–7 der Liste noch offen |

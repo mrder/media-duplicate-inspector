@@ -25,6 +25,12 @@ export interface CleanupStatus {
   quarantine_dir: string | null;
 }
 
+export interface RootContentTypeHint {
+  dominant: string | null;
+  counts: Record<string, number>;
+  sample_size: number;
+}
+
 export interface QuarantinePlanItem {
   file_id: string;
   relative_path: string;

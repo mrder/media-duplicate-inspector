@@ -5,11 +5,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import get_db
-from app.models import AuditLogEntry, Root, User
+from app.models import AuditLogEntry, File, Root, User
 from app.path_safety import (
     PathSafetyError,
     iter_dir_safe,
@@ -23,6 +24,7 @@ from app.schemas import (
     BrowseResultOut,
     DirectoryEntryOut,
     DiscoveredRootOut,
+    RootContentTypeHintOut,
     RootCreate,
     RootOut,
     RootUpdate,
@@ -337,3 +339,31 @@ def browse_directories(
         DirectoryEntryOut(name=e.name, is_dir=e.is_dir, is_symlink=e.is_symlink)
         for e in sorted(entries, key=lambda e: (not e.is_dir, e.name.lower()))
     ]
+
+
+@router.get("/{root_id}/content-type-hint", response_model=RootContentTypeHintOut)
+def get_root_content_type_hint(
+    root_id: str, db: Session = Depends(get_db), _user: User = Depends(get_current_user),
+) -> RootContentTypeHintOut:
+    """Rein lesender Hinweis (kein Automatismus, keine Pflichtfolge), welcher
+    Medientyp unter diesem Root laut bereits gescannten, aktiven Dateien
+    überwiegt — nützlich zur Orientierung beim Einrichten, siehe Ordner-/
+    Dateitypen-Erkennung. Beeinflusst keine Scan-/Review-Logik."""
+    root = db.get(Root, root_id)
+    if root is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Root nicht gefunden")
+
+    rows = (
+        db.query(File.media_type, func.count(File.id))
+        .filter(File.root_id == root_id, File.state == "active")
+        .group_by(File.media_type)
+        .all()
+    )
+    counts = {media_type: count for media_type, count in rows}
+    sample_size = sum(counts.values())
+    if sample_size == 0:
+        dominant = None
+    else:
+        top_type, top_count = max(counts.items(), key=lambda item: item[1])
+        dominant = top_type if top_count > sample_size / 2 else "mixed"
+    return RootContentTypeHintOut(dominant=dominant, counts=counts, sample_size=sample_size)
