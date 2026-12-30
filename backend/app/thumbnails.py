@@ -16,6 +16,10 @@ from pathlib import Path
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 THUMBNAIL_MAX_DIM = 480
+# Für das Vergleichsbild-Popup (Großbild/Side-by-side): weiterhin serverseitig
+# gedeckelt, nie das Originalbild unbegrenzt ausliefern (AGENTS.md Abschnitt 2),
+# aber groß genug für eine sinnvolle Detailprüfung am Bildschirm.
+THUMBNAIL_LARGE_DIM = 1600
 
 
 class ThumbnailError(Exception):

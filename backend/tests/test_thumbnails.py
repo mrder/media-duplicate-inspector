@@ -5,7 +5,13 @@ from pathlib import Path
 
 from PIL import Image
 
-from app.thumbnails import ThumbnailError, render_image_thumbnail, render_video_frame
+from app.thumbnails import (
+    THUMBNAIL_LARGE_DIM,
+    THUMBNAIL_MAX_DIM,
+    ThumbnailError,
+    render_image_thumbnail,
+    render_video_frame,
+)
 
 
 def _make_jpeg(path: Path, width: int, height: int) -> None:
@@ -19,6 +25,18 @@ def test_render_image_thumbnail_scales_down_and_returns_jpeg_bytes(tmp_path):
     assert data[:2] == b"\xff\xd8"  # JPEG-Magic-Bytes
     out = Image.open(__import__("io").BytesIO(data))
     assert max(out.size) <= 200
+
+
+def test_render_image_thumbnail_large_dim_bigger_than_default(tmp_path):
+    p = tmp_path / "pic.jpg"
+    _make_jpeg(p, 2000, 1000)
+    thumb = render_image_thumbnail(p, max_pixels=10_000_000, max_dim=THUMBNAIL_MAX_DIM)
+    large = render_image_thumbnail(p, max_pixels=10_000_000, max_dim=THUMBNAIL_LARGE_DIM)
+    thumb_img = Image.open(__import__("io").BytesIO(thumb))
+    large_img = Image.open(__import__("io").BytesIO(large))
+    assert max(thumb_img.size) <= THUMBNAIL_MAX_DIM
+    assert max(large_img.size) <= THUMBNAIL_LARGE_DIM
+    assert max(large_img.size) > max(thumb_img.size)
 
 
 def test_render_image_thumbnail_rejects_corrupt_file(tmp_path):

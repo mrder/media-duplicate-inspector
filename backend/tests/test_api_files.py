@@ -48,6 +48,54 @@ def test_thumbnail_returns_jpeg_for_image_file(client, app_env):
     assert resp.content[:2] == b"\xff\xd8"
 
 
+def test_thumbnail_size_large_returns_bigger_image_than_thumb(client, app_env):
+    from PIL import Image as PILImage
+
+    setup_admin(client)
+    root_dir = app_env["scan_base"] / "medien"
+    root_dir.mkdir()
+    PILImage.new("RGB", (2000, 1000), color=(10, 20, 30)).save(root_dir / "gross.jpg", "JPEG")
+
+    from app.db import get_sessionmaker
+    from app.models import File as FileModel, Job, JobRoot, Root
+    from app.scanner import run_job_sync
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = Root(label="Medien2", container_path=str(root_dir), enabled=True, validation_status="ok")
+        db.add(root)
+        db.commit()
+        db.refresh(root)
+        job = Job(profile="exact", state="queued", stage="discover")
+        db.add(job)
+        db.flush()
+        db.add(JobRoot(job_id=job.id, root_id=root.id))
+        db.commit()
+        job_id = job.id
+    run_job_sync(job_id)
+    with session_local() as db:
+        file_id = db.query(FileModel).filter(FileModel.relative_path == "gross.jpg").one().id
+
+    thumb_resp = client.get(f"/api/v1/files/{file_id}/thumbnail", params={"size": "thumb"})
+    large_resp = client.get(f"/api/v1/files/{file_id}/thumbnail", params={"size": "large"})
+    assert thumb_resp.status_code == 200
+    assert large_resp.status_code == 200
+
+    import io
+
+    thumb_img = PILImage.open(io.BytesIO(thumb_resp.content))
+    large_img = PILImage.open(io.BytesIO(large_resp.content))
+    assert max(large_img.size) > max(thumb_img.size)
+
+
+def test_thumbnail_invalid_size_param_rejected(client, app_env):
+    setup_admin(client)
+    image_id, _other_id = _seed_files(app_env)
+
+    resp = client.get(f"/api/v1/files/{image_id}/thumbnail", params={"size": "huge"})
+    assert resp.status_code == 422
+
+
 def test_thumbnail_404_for_unsupported_media_type(client, app_env):
     setup_admin(client)
     _image_id, other_id = _seed_files(app_env)

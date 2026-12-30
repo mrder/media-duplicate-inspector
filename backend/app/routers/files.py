@@ -14,7 +14,13 @@ from app.models import File, Media, Root, User
 from app.schemas import FileOut, FilesPage, PageMeta
 from app.security import get_current_user
 from app.serializers import file_to_out
-from app.thumbnails import ThumbnailError, render_image_thumbnail, render_video_frame
+from app.thumbnails import (
+    THUMBNAIL_LARGE_DIM,
+    THUMBNAIL_MAX_DIM,
+    ThumbnailError,
+    render_image_thumbnail,
+    render_video_frame,
+)
 
 router = APIRouter(prefix="/api/v1/files", tags=["files"])
 
@@ -95,11 +101,16 @@ def get_file(file_id: str, db: Session = Depends(get_db), _user: User = Depends(
 
 @router.get("/{file_id}/thumbnail")
 def get_file_thumbnail(
-    file_id: str, db: Session = Depends(get_db), _user: User = Depends(get_current_user),
+    file_id: str,
+    size: Literal["thumb", "large"] = Query("thumb"),
+    db: Session = Depends(get_db),
+    _user: User = Depends(get_current_user),
 ) -> Response:
     """Vorschaubild für die Vergleichsmatrix: Bild-Thumbnail bzw. ein einzelner
     Videoframe. Wird bei jeder Anfrage neu erzeugt, nichts wird dauerhaft als
-    Vollkopie des Quellmediums gespeichert (AGENTS.md Abschnitt 2)."""
+    Vollkopie des Quellmediums gespeichert (AGENTS.md Abschnitt 2). `size=large`
+    liefert eine größere, aber weiterhin serverseitig gedeckelte Auflösung für
+    das Vergleichsbild-Popup — nie das unbegrenzte Original."""
     f = db.get(File, file_id)
     if f is None or f.state != "active":
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Datei nicht gefunden oder nicht mehr aktiv")
@@ -110,12 +121,13 @@ def get_file_thumbnail(
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Root nicht gefunden")
 
     abs_path = Path(root.container_path) / f.relative_path
+    max_dim = THUMBNAIL_LARGE_DIM if size == "large" else THUMBNAIL_MAX_DIM
     scan = get_settings().scan
     try:
         if f.media_type == "image":
-            data = render_image_thumbnail(abs_path, scan.max_image_pixels)
+            data = render_image_thumbnail(abs_path, scan.max_image_pixels, max_dim)
         else:
-            data = render_video_frame(abs_path, scan.ffprobe_timeout_seconds)
+            data = render_video_frame(abs_path, scan.ffprobe_timeout_seconds, max_dim)
     except ThumbnailError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     return Response(content=data, media_type="image/jpeg")

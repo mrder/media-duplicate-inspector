@@ -35,7 +35,7 @@ function mediaCell(
   return value === null || value === undefined || value === "" ? FAINT("—") : value;
 }
 
-function ThumbnailCell({ file }: { file: FileEntry }) {
+function ThumbnailCell({ file, onOpen }: { file: FileEntry; onOpen: (file: FileEntry) => void }) {
   const [failed, setFailed] = useState(false);
   if (file.media_type !== "image" && file.media_type !== "video") {
     return FAINT("keine Vorschau für diesen Medientyp");
@@ -45,9 +45,86 @@ function ThumbnailCell({ file }: { file: FileEntry }) {
     <img
       src={exportUrl(`/files/${file.id}/thumbnail`)}
       alt=""
-      style={{ maxWidth: 220, maxHeight: 220, display: "block", borderRadius: 4, objectFit: "contain" }}
+      style={{
+        maxWidth: 220,
+        maxHeight: 220,
+        display: "block",
+        borderRadius: 4,
+        objectFit: "contain",
+        cursor: "zoom-in",
+      }}
       onError={() => setFailed(true)}
+      onClick={() => onOpen(file)}
+      title="Klicken für Großansicht"
     />
+  );
+}
+
+function ImageFocusOverlay({
+  file,
+  allFiles,
+  onClose,
+}: {
+  file: FileEntry;
+  allFiles: FileEntry[];
+  onClose: () => void;
+}) {
+  const [sideBySide, setSideBySide] = useState(false);
+  const canSideBySide = allFiles.length === 2;
+  const files = sideBySide && canSideBySide ? allFiles : [file];
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      style={{
+        position: "fixed",
+        inset: 0,
+        zIndex: 1100,
+        background: "rgba(0, 0, 0, 0.85)",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        justifyContent: "center",
+        padding: 24,
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div style={{ display: "flex", gap: 10, marginBottom: 12 }}>
+        {canSideBySide && (
+          <button className="btn btn-secondary btn-small" onClick={() => setSideBySide((v) => !v)}>
+            {sideBySide ? "Einzeln" : "Nebeneinander"}
+          </button>
+        )}
+        <button className="btn btn-secondary btn-small" onClick={onClose}>
+          Schließen
+        </button>
+      </div>
+      <div style={{ display: "flex", gap: 16, maxWidth: "95vw", maxHeight: "85vh", overflow: "auto" }}>
+        {files.map((f) => (
+          <div key={f.id} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6 }}>
+            <img
+              src={exportUrl(`/files/${f.id}/thumbnail`, { size: "large" })}
+              alt=""
+              style={{ maxWidth: "90vw", maxHeight: "75vh", objectFit: "contain", borderRadius: 4 }}
+            />
+            <span className="faint" style={{ color: "#ddd" }} title={f.relative_path}>
+              {f.relative_path}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -56,6 +133,7 @@ export default function CompareMatrix({ fileIds, onClose }: Props) {
   const [hideIdentical, setHideIdentical] = useState(false);
   const [keepIds, setKeepIds] = useState<string[]>([]);
   const [qualityProfile, setQualityProfile] = useState("default");
+  const [focusFile, setFocusFile] = useState<FileEntry | null>(null);
 
   const profilesQuery = useQuery({
     queryKey: ["quality-profiles"],
@@ -107,7 +185,7 @@ export default function CompareMatrix({ fileIds, onClose }: Props) {
         {
           label: "Bild/Frame",
           alwaysShow: true,
-          render: (f) => <ThumbnailCell file={f} />,
+          render: (f) => <ThumbnailCell file={f} onOpen={setFocusFile} />,
         },
       ],
     },
@@ -299,6 +377,7 @@ export default function CompareMatrix({ fileIds, onClose }: Props) {
   }
 
   return (
+    <>
     <div
       role="dialog"
       aria-modal="true"
@@ -433,5 +512,13 @@ export default function CompareMatrix({ fileIds, onClose }: Props) {
       )}
     </div>
     </div>
+    {focusFile && result && (
+      <ImageFocusOverlay
+        file={focusFile}
+        allFiles={result.files.map((cf) => cf.file)}
+        onClose={() => setFocusFile(null)}
+      />
+    )}
+    </>
   );
 }

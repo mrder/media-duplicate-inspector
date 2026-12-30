@@ -1073,3 +1073,38 @@ eine Discover-Transaktion offen ist.
 |---|---|---|---|
 | 30.12.2026 | Discover-Stufe: Commit-Granularität von "pro Datei" auf "pro Charge (500) / pro Verzeichnis" geändert — reduziert SQLite-Commit-Overhead bei sehr großen Bibliotheken drastisch; dabei ein echtes Selbst-Deadlock-Risiko mit dem Heartbeat-Mechanismus (`checker.tick()`, eigene DB-Verbindung) erkannt und durch striktes "erst sammeln, dann kurz flushen ohne offene Session während tick()" vermieden | Direkter `run_job_sync`-Test mit 1635 Dateien über 6 Verzeichnisse (bis 1200 Dateien/Verzeichnis, >48 Heartbeats während Sammelphase): kein Hang, korrekte Idempotenz bei Hash/Metadaten weiterhin bestätigt (Change-Erkennung: genau 1 von 1634 Dateien neu gehasht nach gezielter Änderung); volle Suite 202/4, mypy clean, ruff clean | Kein Lasttest auf echter Unraid-/Netzwerk-Storage möglich (lokales NTFS zu schnell, um den Commit-Flush-Effekt in der Laufzeit sichtbar zu machen) — tatsächlicher Geschwindigkeitsgewinn beim Nutzer auf dem echten ~127.000-Dateien-Scan noch nicht gegengeprüft |
 | 30.12.2026 | Offenen Punkt aus dem Vollaudit (Fortsetzung 22, Punkt 6 der Liste) nachgeholt: `quarantine_entries` hatte keine Indizes auf `file_id`/`root_id`/`group_id`, obwohl alle drei `ondelete="CASCADE"` tragen — dieselbe Fehlerklasse, die beim Root-Löschen in einer großen Bibliothek bereits einmal zum Hänger führte (siehe `e091a69b5777`). Migration `c3d4e5f6a7b8` ergänzt die drei Indizes, `models.py`/`QuarantineEntry.__table_args__` entsprechend | Alembic upgrade+downgrade+upgrade in frischem Scratch-DB gegengeprüft (Indizes werden real angelegt), volle Suite 202/4, mypy clean, ruff clean | Kein Lasttest mit vielen `quarantine_entries`-Zeilen und kaskadierendem Löschen (bei der heute erwarteten kleinen Zeilenzahl unkritisch, aber nicht unter Last geprüft) |
+
+## Sieben Erweiterungen, Punkt 1+2: Prozent-Match (Fingerprints) + Vergleichsbild-Popup (30.12.2026, Nutzerwunsch)
+
+Nutzer wollte zusätzlich den bisher nur als Rohwert versteckten Fingerprint-Ähnlichkeitsscore als
+`%`-Spalte sehen (der Namensabgleich-Score war das schon) und ein Großbild/Side-by-side-Popup für
+die Vergleichsmatrix (bisher nur 220×220-Inline-Thumbnail ohne Klickverhalten).
+
+**Punkt 1 (reines Frontend):** `MatchesPage.tsx`, `FingerprintCandidatesCard`: neue Spalte
+"Ähnlichkeit" extrahiert den `evidence`-Eintrag, dessen `type` auf `_similarity` endet
+(`phash_similarity` bei Bild/Video, `chromaprint_similarity` bei Audio — beide bereits 0–100 in
+`fingerprint_matcher.py`), und zeigt ihn als `${value} %`; die restlichen Belege (Frame-Anzahl,
+Konflikte) bleiben in der "Belege"-Spalte. `colSpan` der Review-Zeile von 5 auf 6 angepasst.
+
+**Punkt 2:** `GET /files/{id}/thumbnail` bekommt einen optionalen `size`-Query-Parameter
+(`thumb`[Default, 480px] | `large`[1600px, neue Konstante `THUMBNAIL_LARGE_DIM`] — weiterhin
+serverseitig gedeckelt, gleicher Decompression-Bomb-Schutz, nie das unbegrenzte Original).
+`CompareMatrix.tsx`: `ThumbnailCell` klickbar, öffnet ein neues `ImageFocusOverlay` mit dem
+`size=large`-Bild; bei genau 2 Dateien in der Matrix zusätzlicher Umschalter "Nebeneinander", der
+beide Großbilder side-by-side zeigt.
+
+**Tests:** `test_thumbnails.py` (neuer Unit-Test: `large`-Dim liefert größeres Bild als
+Default-Dim), `test_api_files.py` (neue Tests: `size=large` liefert größeres Bild als `size=thumb`
+über echten 2000×1000-Testupload; ungültiger `size`-Wert → `422`) — volle Suite weiterhin grün.
+`tsc --noEmit` + `npm run build` clean. Browser-E2E in frischem Scratch-Server (`mdi_e20`, echter
+`exact`-Scan mit zwei identischen 2000×1000-JPEGs → echte Exakt-Duplikatgruppe): Klick auf
+Thumbnail öffnet Großbild-Overlay, "Nebeneinander" zeigt beide Bilder nebeneinander (horizontal
+scrollbar) — beides visuell bestätigt. Kleine, unkritische UX-Nuance: ein einzelnes Escape schließt
+sowohl das Bild-Overlay als auch die darunterliegende Vergleichsmatrix gleichzeitig (beide
+Komponenten lauschen unabhängig auf Escape) statt nacheinander — kein Funktionsfehler, bewusst
+nicht behoben, da beide Dialoge ohnehin schließbar bleiben.
+
+### Entwicklungsprotokoll (Fortsetzung 26)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 30.12.2026 | Sieben-Punkte-Liste, Punkt 1+2: Fingerprint-Score als `%`-Spalte, Vergleichsbild-Popup (Großbild + Side-by-side) über neuen `size`-Parameter auf `/files/{id}/thumbnail` | pytest (neue Thumbnail-/Files-Tests grün), tsc+Build clean, Browser-E2E in `mdi_e20` mit echter Duplikatgruppe (Großbild + Nebeneinander visuell bestätigt) | Escape schließt beide Overlays gleichzeitig statt nacheinander (kosmetisch); Punkte 3–7 der Liste noch offen |

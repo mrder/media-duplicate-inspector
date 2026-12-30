@@ -307,6 +307,7 @@ function FingerprintCandidatesCard() {
                 <th>Datei A</th>
                 <th>Datei B</th>
                 <th>Kategorie</th>
+                <th>Ähnlichkeit</th>
                 <th>Belege</th>
                 <th></th>
               </tr>
@@ -326,8 +327,17 @@ function FingerprintCandidatesCard() {
                         {CATEGORY_LABELS[m.category] ?? m.category}
                       </span>
                     </td>
+                    <td>
+                      {(() => {
+                        const sim = m.evidence.find((e) => e.type.endsWith("_similarity"));
+                        return typeof sim?.value === "number" ? `${sim.value} %` : "–";
+                      })()}
+                    </td>
                     <td className="faint">
-                      {m.evidence.map((e) => `${EVIDENCE_LABELS[e.type] ?? e.type}: ${String(e.value ?? "")}`).join(" · ")}
+                      {m.evidence
+                        .filter((e) => !e.type.endsWith("_similarity"))
+                        .map((e) => `${EVIDENCE_LABELS[e.type] ?? e.type}: ${String(e.value ?? "")}`)
+                        .join(" · ")}
                       {m.conflicts.length > 0 && (
                         <span style={{ marginLeft: 6 }}>
                           {m.conflicts.map((c) => `⚠ ${c.type}`).join(", ")}
@@ -344,7 +354,7 @@ function FingerprintCandidatesCard() {
                     </td>
                   </tr>
                   <tr>
-                    <td colSpan={5} style={{ paddingTop: 0 }}>
+                    <td colSpan={6} style={{ paddingTop: 0 }}>
                       <PairReviewForm
                         match={m}
                         onSaved={() => void queryClient.invalidateQueries({ queryKey: ["fingerprint-matches"] })}
