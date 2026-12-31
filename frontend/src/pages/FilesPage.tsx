@@ -8,7 +8,7 @@ import { formatBytes, formatDateTime, formatDuration } from "../utils/format";
 
 const PAGE_SIZE = 50;
 
-type SortField = "name" | "size" | "last_seen" | "duration";
+type SortField = "name" | "size" | "last_seen" | "duration" | "modified";
 
 function mediaSummary(media: MediaInfo | null): string {
   if (!media) return "—";
@@ -288,6 +288,9 @@ export default function FilesPage() {
                 </th>
                 <th>Hash</th>
                 <th>Zustand</th>
+                <th onClick={() => changeSort("modified")} style={{ cursor: "pointer" }}>
+                  Geändert am {sort === "modified" ? (sortDirection === "asc" ? "▲" : "▼") : ""}
+                </th>
                 <th onClick={() => changeSort("last_seen")} style={{ cursor: "pointer" }}>
                   Zuletzt gesehen {sort === "last_seen" ? (sortDirection === "asc" ? "▲" : "▼") : ""}
                 </th>
@@ -316,6 +319,7 @@ export default function FilesPage() {
                   <td>
                     <StatusBadge status={f.state} />
                   </td>
+                  <td>{formatDateTime(f.modified_at)}</td>
                   <td>{formatDateTime(f.last_seen_at)}</td>
                 </tr>
               ))}
@@ -365,6 +369,10 @@ export default function FilesPage() {
                 <td>
                   <StatusBadge status={selected.state} />
                 </td>
+              </tr>
+              <tr>
+                <td>Geändert am</td>
+                <td>{formatDateTime(selected.modified_at)}</td>
               </tr>
               <tr>
                 <td>Zuerst gesehen</td>

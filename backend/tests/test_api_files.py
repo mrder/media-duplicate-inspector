@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import os
+from datetime import UTC, datetime
+
 from conftest import setup_admin
 from PIL import Image
 
@@ -109,3 +112,77 @@ def test_thumbnail_404_for_unknown_file_id(client, app_env):
 
     resp = client.get("/api/v1/files/does-not-exist/thumbnail")
     assert resp.status_code == 404
+
+
+def test_list_files_reports_real_filesystem_mtime(client, app_env):
+    setup_admin(client)
+    root_dir = app_env["scan_base"] / "medien"
+    root_dir.mkdir()
+    path = root_dir / "alt.dat"
+    path.write_bytes(b"x" * 10)
+    # Bewusst ein altes, eindeutig von "jetzt" unterscheidbares Datum setzen,
+    # damit modified_at nachweislich von der echten Dateisystem-mtime kommt und
+    # nicht z. B. mit last_seen_at (Scan-Zeitpunkt) verwechselt wird.
+    old = datetime(2020, 1, 2, 3, 4, 5, tzinfo=UTC)
+    os.utime(path, (old.timestamp(), old.timestamp()))
+
+    from app.db import get_sessionmaker
+    from app.models import Job, JobRoot, Root
+    from app.scanner import run_job_sync
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = Root(label="Alt", container_path=str(root_dir), enabled=True, validation_status="ok")
+        db.add(root)
+        db.commit()
+        db.refresh(root)
+        job = Job(profile="exact", state="queued", stage="discover")
+        db.add(job)
+        db.flush()
+        db.add(JobRoot(job_id=job.id, root_id=root.id))
+        db.commit()
+        job_id = job.id
+    run_job_sync(job_id)
+
+    resp = client.get("/api/v1/files", params={"search": "alt.dat"})
+    assert resp.status_code == 200
+    items = resp.json()["items"]
+    assert len(items) == 1
+    modified_at = datetime.fromisoformat(items[0]["modified_at"])
+    assert modified_at == old
+    assert items[0]["modified_at"] != items[0]["last_seen_at"]
+
+
+def test_list_files_sort_by_modified(client, app_env):
+    setup_admin(client)
+    root_dir = app_env["scan_base"] / "medien"
+    root_dir.mkdir()
+    newer = root_dir / "neu.dat"
+    older = root_dir / "alt.dat"
+    newer.write_bytes(b"x")
+    older.write_bytes(b"x")
+    os.utime(older, (datetime(2019, 1, 1, tzinfo=UTC).timestamp(),) * 2)
+    os.utime(newer, (datetime(2024, 1, 1, tzinfo=UTC).timestamp(),) * 2)
+
+    from app.db import get_sessionmaker
+    from app.models import Job, JobRoot, Root
+    from app.scanner import run_job_sync
+
+    session_local = get_sessionmaker()
+    with session_local() as db:
+        root = Root(label="Sortiert", container_path=str(root_dir), enabled=True, validation_status="ok")
+        db.add(root)
+        db.commit()
+        db.refresh(root)
+        job = Job(profile="exact", state="queued", stage="discover")
+        db.add(job)
+        db.flush()
+        db.add(JobRoot(job_id=job.id, root_id=root.id))
+        db.commit()
+        job_id = job.id
+    run_job_sync(job_id)
+
+    resp = client.get("/api/v1/files", params={"sort": "modified", "sort_direction": "asc"})
+    assert resp.status_code == 200
+    paths = [f["relative_path"] for f in resp.json()["items"]]
+    assert paths == ["alt.dat", "neu.dat"]

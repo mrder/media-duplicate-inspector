@@ -13,7 +13,7 @@ import type {
 } from "../api/types";
 import { EmptyState, ErrorBanner, LoadingState, StatusBadge } from "../components/Feedback";
 import CompareMatrix from "../components/CompareMatrix";
-import { formatBytes } from "../utils/format";
+import { formatBytes, formatDateTime } from "../utils/format";
 import { CATEGORY_LABELS, EVIDENCE_LABELS } from "../utils/evidenceLabels";
 
 const PAGE_SIZE = 20;
@@ -615,6 +615,7 @@ function GroupDetailPanel({
               <th className="num">Größe</th>
               <th>Hash</th>
               <th>Zustand</th>
+              <th>Geändert am</th>
             </tr>
           </thead>
           <tbody>
@@ -629,6 +630,9 @@ function GroupDetailPanel({
                 <td className="path">{m.file.full_hash?.slice(0, 16) ?? "—"}…</td>
                 <td>
                   <StatusBadge status={m.file.state} />
+                </td>
+                <td title="Letzte Änderung der Datei selbst (Dateisystem-mtime), nicht wann sie zuletzt gescannt wurde.">
+                  {formatDateTime(m.file.modified_at)}
                 </td>
               </tr>
             ))}

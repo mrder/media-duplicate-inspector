@@ -222,6 +222,7 @@ export default function CompareMatrix({ fileIds, onClose }: Props) {
         { label: "Belegte Bytes", render: () => FAINT("nicht verfügbar (abhängig vom Dateisystem)") },
         { label: "Vollhash", render: (f) => <span className="path">{f.full_hash ?? "—"}</span> },
         { label: "Zustand", render: (f) => f.state },
+        { label: "Geändert am", render: (f) => formatDateTime(f.modified_at) },
         { label: "Zuletzt gesehen", render: (f) => formatDateTime(f.last_seen_at) },
       ],
     },

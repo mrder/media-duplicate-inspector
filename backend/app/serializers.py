@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -183,6 +184,7 @@ def file_to_out(
         full_hash=f.full_hash,
         partial_hash=f.partial_hash,
         has_hardlink_sibling=_has_hardlink_sibling(db, f),
+        modified_at=datetime.fromtimestamp(f.mtime_ns / 1_000_000_000, tz=UTC),
         first_seen_at=f.first_seen_at,
         last_seen_at=f.last_seen_at,
         last_indexed_at=f.last_indexed_at,

@@ -283,6 +283,8 @@ class FileOut(BaseModel):
     full_hash: str | None
     partial_hash: str | None
     has_hardlink_sibling: bool = False
+    # Dateisystem-mtime der Quelldatei selbst (nicht wann der Scan sie zuerst/zuletzt sah).
+    modified_at: datetime
     first_seen_at: datetime
     last_seen_at: datetime
     last_indexed_at: datetime | None

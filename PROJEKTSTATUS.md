@@ -1283,3 +1283,38 @@ Damit ist die am 30.12.2026 begonnene Sieben-Punkte-Liste vollständig abgearbei
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
 | 30.12.2026 | Sieben-Punkte-Liste, Punkt 7: gezielter Abgleich AGENTS.md/docs gegen die neuen Punkte 1–6, docs/04+docs/06 um fehlende Nachträge ergänzt | Manueller Abgleich, keine Code-Änderung | Sieben-Punkte-Liste komplett abgearbeitet; echter GPU-Speedtest bleibt beim Nutzer offen |
+
+## Dateisystem-Änderungsdatum in Dateilisten (31.12.2026, Nutzerwunsch)
+
+Nutzer wollte in der Duplikat-Gruppenansicht (Treffer-Seite) sehen, welche von zwei gleichen
+Dateien älter/neuer ist. `mtime_ns` wurde schon seit Phase A pro Datei gespeichert, aber nirgends
+in der API/UI ausgegeben.
+
+- `backend/app/schemas.py`: `FileOut` um `modified_at: datetime` ergänzt (mit Kommentar, dass dies
+  die echte Dateisystem-mtime ist, nicht `first_seen_at`/`last_seen_at`, die reine Scan-Buchhaltung
+  sind).
+- `backend/app/serializers.py::file_to_out`: `modified_at` aus `f.mtime_ns` (Nanosekunden seit
+  Epoche) berechnet.
+- `backend/app/routers/files.py`: neuer Sortierschlüssel `sort=modified` (sortiert direkt über
+  `File.mtime_ns`).
+- Frontend: neue Spalte "Geändert am" in der Gruppen-Detailtabelle (`MatchesPage.tsx`,
+  `GroupDetailPanel` — das ist die vom Nutzer gezeigte Tabelle), in der Dateien-Seite
+  (`FilesPage.tsx`, inkl. Sortierbarkeit und im Detail-Karten-Panel) und in der
+  Vergleichsmatrix (`CompareMatrix.tsx`).
+- Bewusst **kein** "Erstellt am" ergänzt: Linux-Dateisysteme (auch die typischen Unraid-Mounts)
+  liefern über den normalen `stat()`-Aufruf keine verlässliche Erstellzeit — `ctime` ist dort
+  "Metadaten geändert", nicht "erstellt", und würde bei einer Umbenennung/einem Kopiervorgang
+  irreführend als Entstehungsdatum erscheinen (AGENTS.md: keine vorgetäuschte Sicherheit bei
+  Daten). Nur die echte, verlässliche `mtime` wird angezeigt.
+- Keine Migration nötig (Spalte war schon in der DB), rein additiv.
+
+**Tests:** 2 neue Backend-Tests (`test_api_files.py`): `modified_at` entspricht einer bewusst
+gesetzten, von "jetzt" abweichenden Datei-mtime (nicht `last_seen_at`); Sortierung nach
+`modified` liefert ältere Datei zuerst. Volle Suite 227/4 übersprungen grün, mypy/ruff clean,
+tsc+Build clean. Browser-E2E: zwei identische Testdateien mit mtime 2019 bzw. 2024 angelegt,
+Scan gelaufen, Gruppenansicht zeigt beide Daten korrekt und unterscheidbar an.
+
+### Entwicklungsprotokoll (Fortsetzung 32)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 31.12.2026 | Änderungsdatum (Dateisystem-mtime) in Gruppen-/Dateien-/Vergleichsansicht, Sortierung danach | pytest 227/4 übersprungen (2 neue Tests), mypy/ruff clean, tsc+Build clean, Browser-E2E mit künstlich gesetzten mtimes | Kein "Erstellt am" (auf den meisten Linux-Mounts nicht verlässlich ermittelbar) |

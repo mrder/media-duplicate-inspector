@@ -29,6 +29,7 @@ SORT_FIELDS = {
     "size": File.size_bytes,
     "last_seen": File.last_seen_at,
     "duration": Media.duration_ms,
+    "modified": File.mtime_ns,
 }
 
 
@@ -44,7 +45,7 @@ def list_files(
     is_empty: bool | None = None,
     min_duration_ms: int | None = Query(default=None, ge=0),
     max_duration_ms: int | None = Query(default=None, ge=0),
-    sort: Literal["name", "size", "last_seen", "duration"] = "name",
+    sort: Literal["name", "size", "last_seen", "duration", "modified"] = "name",
     sort_direction: Literal["asc", "desc"] = "asc",
     limit: int = Query(default=50, le=500),
     offset: int = Query(default=0, ge=0),

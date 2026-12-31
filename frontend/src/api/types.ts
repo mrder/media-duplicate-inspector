@@ -219,6 +219,8 @@ export interface FileEntry {
   full_hash: string | null;
   partial_hash: string | null;
   has_hardlink_sibling: boolean;
+  /** Dateisystem-mtime der Quelldatei (nicht die Scan-Bestandszeiten first/last_seen). */
+  modified_at: string;
   first_seen_at: string;
   last_seen_at: string;
   last_indexed_at: string | null;
