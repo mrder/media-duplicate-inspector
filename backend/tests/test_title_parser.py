@@ -105,3 +105,20 @@ def test_single_numeric_token_is_not_treated_as_autoname():
     # (siehe test_standalone_numeric_title_without_release_tokens_stays_unguessed).
     p = parse_filename("2001.mkv")
     assert p.title_guess == "2001"
+
+
+def test_bare_timestamp_camera_filename_without_prefix_has_no_title_guess():
+    # Reale Nutzerdaten: Kamera ohne Geräte-Präfix, nur "Datum_Uhrzeit" -
+    # zwei unabhängige Videos vom selben Tag wurden sonst fälschlich als
+    # 80 % namensähnlich gemeldet (bugfix 31.12.2026).
+    p = parse_filename("20131206_230416.mp4")
+    assert p.title_guess is None
+
+
+def test_two_short_numeric_tokens_still_treated_as_possible_title():
+    # Abgrenzung zur obigen Lücke: kurze (<=4-stellige) Zahlen wie bei
+    # "1917.2019...BluRay..." bleiben ein möglicher echter Titel (Jahr im
+    # Filmtitel + Erscheinungsjahr), werden NICHT als Zeitstempel-Dump
+    # behandelt.
+    p = parse_filename("1917.2019.1080p.BluRay.x264-GROUP.mkv")
+    assert p.title_guess == "1917 2019"

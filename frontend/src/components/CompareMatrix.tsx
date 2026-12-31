@@ -164,6 +164,18 @@ export default function CompareMatrix({ fileIds, onClose }: Props) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
 
+  // Ohne das scrollt ein Mausrad über dem Overlay (sobald dessen eigener
+  // Inhalt an seinem Rand ankommt) die dahinterliegende Hauptseite statt
+  // des Dialogs selbst — der Dialog liegt zwar visuell darüber, bleibt aber
+  // ohne diese Sperre nicht der einzige scrollbare Bereich der Seite.
+  useEffect(() => {
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previous;
+    };
+  }, []);
+
   function recompute(nextReference = referenceId, nextKeep = keepIds, nextProfile = qualityProfile) {
     setReferenceId(nextReference);
     setKeepIds(nextKeep);

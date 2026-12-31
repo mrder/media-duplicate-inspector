@@ -12,7 +12,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
-ALGORITHM_VERSION = "title-v2"
+ALGORITHM_VERSION = "title-v3"
 
 _SEPARATORS_RE = re.compile(r"[._\-()\[\]{}]+")
 _WHITESPACE_RE = re.compile(r"\s+")
@@ -104,18 +104,32 @@ def _extract_season_episode(tokens_text: str) -> tuple[int | None, int | None, b
 
 def _looks_like_capture_dump(tokens: list[str]) -> bool:
     """True, wenn alle Tokens Ziffern oder bekannte Kamera-/Messenger-
-    Gerätepräfixe sind UND mindestens ein Gerätepräfix-Token dabei ist."""
+    Gerätepräfixe sind UND (mindestens ein Gerätepräfix-Token dabei ist ODER
+    mindestens eine Ziffernfolge lang genug ist, um eindeutig ein Zeitstempel/
+    Zähler statt eine plausible Jahreszahl zu sein).
+
+    Manche Kameras benennen Dateien ganz ohne Geräte-Präfix, rein nach
+    Datum/Uhrzeit (z. B. "20131206_230416.mp4" = 6.12.2013, 23:04:16 Uhr,
+    bestätigt an echten Nutzerdaten: zwei völlig unabhängige Videos vom
+    selben Tag wurden sonst als 80 % namensähnlich gemeldet). Die Schwelle
+    ab 5 Ziffern trennt das sicher von einer kurzen, potenziell echten
+    Jahreszahl im Titel (max. 4 Ziffern, z. B. Dateiname "1917.2019...",
+    siehe test_ambiguous_numeric_title_does_not_guess_wrong_year) — ein
+    Titel-Token mit 5+ Ziffern am Stück ist praktisch nie ein echter Titel."""
     if len(tokens) < 2:
         return False
     has_prefix_token = False
+    has_long_digit_token = False
     for t in tokens:
         if t.isdigit():
+            if len(t) >= 5:
+                has_long_digit_token = True
             continue
         if _CAPTURE_PREFIX_RE.match(t):
             has_prefix_token = True
             continue
         return False
-    return has_prefix_token
+    return has_prefix_token or has_long_digit_token
 
 
 def _extract_edition(normalized: str) -> str | None:

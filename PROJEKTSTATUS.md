@@ -1318,3 +1318,43 @@ Scan gelaufen, Gruppenansicht zeigt beide Daten korrekt und unterscheidbar an.
 | Datum | Phase/Änderung | Nachweis/Tests | Offen |
 |---|---|---|---|
 | 31.12.2026 | Änderungsdatum (Dateisystem-mtime) in Gruppen-/Dateien-/Vergleichsansicht, Sortierung danach | pytest 227/4 übersprungen (2 neue Tests), mypy/ruff clean, tsc+Build clean, Browser-E2E mit künstlich gesetzten mtimes | Kein "Erstellt am" (auf den meisten Linux-Mounts nicht verlässlich ermittelbar) |
+
+## Zwei Nutzerfunde auf dem echten Server (31.12.2026)
+
+**1) Lücke im Namensabgleich-Fix vom 29.12.2026:** Der damalige Fix erkannte Kamera-/
+Messenger-Autonamen nur, wenn ein bekanntes Geräte-Präfix (`VID_`, `PXL_`, `IMG-`, `-WA...`
+usw.) vorkommt. Auf dem echten Server zeigte sich eine Lücke: manche Kameras benennen ganz
+ohne Präfix, nur `Datum_Uhrzeit` (z. B. `20131206_230416.mp4`) — zwei völlig unabhängige
+Videos vom selben Tag wurden dadurch als 80 % namensähnlich mit Dauer-Konflikt gemeldet.
+
+- `backend/app/title_parser.py` (title-v3): `_looks_like_capture_dump()` erkennt jetzt
+  zusätzlich reine Ziffernfolgen-Dateinamen als Autoname, wenn mindestens ein Zifferntoken
+  5+ Stellen hat (eindeutig Zeitstempel/Zähler, nie eine plausible Jahreszahl). Kurze Zahlen
+  (≤4 Stellen, z. B. Dateiname "1917.2019...BluRay...") bleiben unverändert ein möglicher
+  echter Titel — bewusst keine Überkorrektur.
+- Kein manuelles Eingreifen am bestehenden Datenbestand nötig: `_update_title_hints` läuft
+  ohnehin bei jedem Scan unbedingt neu für alle Videodateien; betroffene Dateien bekommen beim
+  nächsten Scan `title_guess = None` und nehmen nicht mehr am Namensabgleich teil, bestehende
+  Treffer werden dabei als "veraltet" markiert (nicht gelöscht) — gleicher Mechanismus wie beim
+  29.12.2026-Fix.
+- Tests: `test_bare_timestamp_camera_filename_without_prefix_has_no_title_guess` (neuer Fall),
+  `test_two_short_numeric_tokens_still_treated_as_possible_title` (Abgrenzung, sperrt das
+  "1917.2019"-Verhalten explizit fest). Volle Suite 229/4 übersprungen grün, mypy/ruff clean.
+  Browser-E2E: zwei Testdateien exakt im gemeldeten Namensmuster angelegt, nach Scan zeigt die
+  Treffer-Seite keinen Namenskandidaten mehr, DB bestätigt `title_guess=None`.
+
+**2) Scroll-Leck in der Vergleichsmatrix:** Ein Mausrad über dem geöffneten Vergleichs-Popup
+scrollte die dahinterliegende Hauptseite statt des Dialogs, sobald der Dialoginhalt an seinem
+eigenen Rand ankam (fehlendes Scroll-Lock auf `document.body`).
+
+- `frontend/src/components/CompareMatrix.tsx`: neuer `useEffect` in der Hauptkomponente
+  setzt `document.body.style.overflow = "hidden"` beim Öffnen und stellt den vorherigen Wert
+  beim Schließen wieder her (deckt auch das verschachtelte Bild-Fokus-Overlay mit ab, da dieses
+  nur innerhalb der Matrix gerendert wird).
+- Browser-E2E: Popup mit zwei Dateien geöffnet, bis zum Ende seines eigenen Inhalts gescrollt
+  und darüber hinaus weitergescrollt — Hintergrund bleibt in beiden Fällen unverändert stehen.
+
+### Entwicklungsprotokoll (Fortsetzung 33)
+| Datum | Phase/Änderung | Nachweis/Tests | Offen |
+|---|---|---|---|
+| 31.12.2026 | Namensabgleich: reine Zeitstempel-Dateinamen ohne Geräte-Präfix jetzt auch ausgeschlossen (title-v3); Scroll-Lock für Vergleichsmatrix-Popup | pytest 229/4 übersprungen (2 neue Tests), mypy/ruff clean, tsc+Build clean, Browser-E2E für beide Funde | Keine |
